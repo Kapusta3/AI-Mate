@@ -4,29 +4,17 @@ $root = $PSScriptRoot
 $channel = Get-Content -Raw -LiteralPath "$root\channel.json" | ConvertFrom-Json
 $repo = $channel.repository
 if ($repo -notmatch '^[\w-]+/[\w.-]+$') { return }
-$gh = "$env:LOCALAPPDATA\AI-Mate-Tools\gh.exe"
-if (!(Test-Path $gh)) { $gh = (Get-Command gh.exe -ErrorAction Stop).Source }
-$env:GH_PROMPT_DISABLED = '1'
-$env:GH_NO_UPDATE_NOTIFIER = '1'
 $stage = Join-Path (Split-Path $root) ('.mate-' + [guid]::NewGuid().ToString('N'))
 $backup = "$stage.previous"
 $next = "$stage\AI Mate"
 $install = $false
 
 function Download-Asset($tag, $file, $seconds) {
-    $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = $gh
-    $info.WorkingDirectory = $stage
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardOutput = $true
-    $info.Arguments = "release download $tag --repo $repo --pattern $file"
-    $process = [Diagnostics.Process]::Start($info)
-    if (!$process.WaitForExit($seconds * 1000)) {
-        $process.Kill()
-        throw "Timeout downloading $file"
-    }
-    if ($process.ExitCode) { throw "Cannot fetch $file" }
+    $path = if ($tag) { "download/$tag" } else { 'latest/download' }
+    $url = "https://github.com/$repo/releases/$path/$file"
+    & "$env:SystemRoot\System32\curl.exe" -q --fail --silent --location --proto '=https' --connect-timeout 5 --max-time $seconds --output "$stage\$file" $url
+    if ($LASTEXITCODE) { throw "Cannot fetch $file (curl $LASTEXITCODE)" }
+
 }
 
 function Preserve-Data {
@@ -91,3 +79,4 @@ try {
     }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
+

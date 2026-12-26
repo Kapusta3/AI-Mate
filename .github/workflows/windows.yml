@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kapusta3/AI-Mate'
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -37,7 +37,7 @@ jobs:
         env:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: ./tools/update/sign.ps1
-      - name: Publish private release
+      - name: Publish signed release
         if: steps.check.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
