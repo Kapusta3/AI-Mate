@@ -1,0 +1,16 @@
+{
+  "animations": [
+    "idle_breathe.fbx",
+    "idle_look.fbx",
+    "idle_hands.fbx",
+    "idle_feet.fbx",
+    "idle_stretch.fbx",
+    "idle_wait.fbx",
+    "idle_armup.fbx",
+    "idle_hip.fbx",
+    "[ready] Take Selfie.fbx"
+  ],
+  "minDelay": 18,
+  "maxDelay": 35,
+  "fade": 0.6
+}

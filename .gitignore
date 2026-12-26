@@ -1,0 +1,10 @@
+/.tools/
+/target/
+/dist/
+
+.env
+.env.*
+*.dpapi
+*.pfx
+*.key
+*.pem

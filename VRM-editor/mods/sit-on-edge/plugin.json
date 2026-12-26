@@ -1,0 +1,126 @@
+{
+  "scope": "scene",
+  "command": [
+    "python",
+    "-B",
+    "../../sdk/python/frame.py",
+    "main.py"
+  ],
+  "component": {
+    "name": "Посадка на окна",
+    "params": {
+      "variations": {
+        "type": "animations",
+        "label": "Случайные анимации сидения",
+        "default": [
+          "sit_crosslegged.fbx",
+          "sit_crosslegs.fbx",
+          "sit_swinglegs.fbx",
+          "sit_toes.fbx",
+          "sit_handbetween.fbx",
+          "sit_legsup.fbx",
+          "sit_listless.fbx",
+          "sit_sorrow.fbx",
+          "sit_lookingaround.fbx"
+        ]
+      },
+      "minDelay": {
+        "label": "Минимальная пауза (с)",
+        "min": 1,
+        "max": 300,
+        "step": 1,
+        "default": 25
+      },
+      "maxDelay": {
+        "label": "Максимальная пауза (с)",
+        "min": 1,
+        "max": 300,
+        "step": 1,
+        "default": 50
+      },
+      "animation": {
+        "type": "animation",
+        "label": "Запасная поза",
+        "default": "sit_crosslegged.fbx"
+      },
+      "windows": {
+        "type": "bool",
+        "label": "Садиться на окна",
+        "default": true
+      },
+      "taskbar": {
+        "type": "bool",
+        "label": "Садиться на панель задач",
+        "default": true
+      },
+      "lookAtEdge": {
+        "type": "bool",
+        "label": "Смотреть вниз перед посадкой",
+        "default": true
+      },
+      "swingFeet": {
+        "type": "bool",
+        "label": "Покачивать ногами сидя на краю",
+        "default": false
+      },
+      "snapDistance": {
+        "label": "Радиус посадки (пкс)",
+        "min": 8,
+        "max": 100,
+        "step": 1,
+        "default": 40
+      },
+      "seatOffset": {
+        "label": "Поднять над краем окна (пкс)",
+        "min": -60,
+        "max": 60,
+        "step": 1,
+        "default": 0
+      },
+      "fade": {
+        "label": "Плавность перехода (с)",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "default": 0.6
+      },
+      "mood": {
+        "type": "select",
+        "label": "Настроение сидя",
+        "options": [
+          "auto",
+          "sad",
+          "surprised"
+        ],
+        "default": "auto"
+      },
+      "holdSeconds": {
+        "label": "Удержание у края (с)",
+        "min": 0,
+        "max": 3,
+        "step": 0.05,
+        "default": 1.0
+      },
+      "verticalBand": {
+        "label": "Отрыв от края (пкс)",
+        "min": 0,
+        "max": 300,
+        "step": 1,
+        "default": 130
+      },
+      "floorSnap": {
+        "label": "Зона панели задач (пкс)",
+        "min": 0,
+        "max": 400,
+        "step": 1,
+        "default": 200
+      }
+    },
+    "orderedPairs": [
+      [
+        "minDelay",
+        "maxDelay"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+node_modules
+dist
+target/
+.ai-mate-session.json
+.ai-mate.lock
+.ai-mate-tray.lock
+__pycache__/

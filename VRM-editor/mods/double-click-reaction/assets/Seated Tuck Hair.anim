@@ -1,0 +1,396 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!74 &7400000
+AnimationClip:
+  aiMateRetarget: {hips: [0, 2.3880806, -0.022686169], height: 2.3919374}
+  m_Name: Seated Tuck Hair
+  m_SampleRate: 60
+  m_AnimationClipSettings:
+    m_StartTime: 0
+    m_StopTime: 3.58
+  m_RotationCurves:
+  - path: hip
+    humanoidBone: hips
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.4594683, y: -0.0022491, z: -0.011603, w: 0.8881156}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: torso
+    humanoidBone: spine
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.1748, y: 0.006772, z: 0.0163723, w: 0.9844445}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: chest
+    humanoidBone: chest
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.11548, y: 0.0016864, z: 0.0013425, w: 0.9933075}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: 0.11548, y: 0.0016864, z: 0.0013425, w: 0.9933075}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.85
+        value: {x: 0.124007, y: -0.0167024, z: 0.0078189, w: 0.99211}
+        inSlope: {x: 0, y: -0.0258154, z: 0, w: -0.0006489}
+        outSlope: {x: 0, y: -0.0258154, z: 0, w: -0.0006489}
+      - time: 1.29
+        value: {x: 0.1239194, y: -0.0253593, z: 0.0067341, w: 0.9919453}
+        inSlope: {x: -0.0003946, y: 0, z: 0, w: 0}
+        outSlope: {x: -0.0003946, y: 0, z: 0, w: 0}
+      - time: 1.68
+        value: {x: 0.115259, y: -0.0253228, z: 0.0069847, w: 0.9929881}
+        inSlope: {x: 0, y: 0.0001868, z: 0.0010457, w: 0.0007849}
+        outSlope: {x: 0, y: 0.0001868, z: 0.0010457, w: 0.0007849}
+      - time: 2.04
+        value: {x: 0.1153449, y: -0.0166567, z: 0.007994, w: 0.9931537}
+        inSlope: {x: 0.0002225, y: 0.0237444, z: 0.0027642, w: 0.0003181}
+        outSlope: {x: 0.0002225, y: 0.0237444, z: 0.0027642, w: 0.0003181}
+      - time: 2.41
+        value: {x: 0.115422, y: -0.0079894, z: 0.0090026, w: 0.9932436}
+        inSlope: {x: 0.0001568, y: 0.0035791, z: 0, w: 0.0001185}
+        outSlope: {x: 0.0001568, y: 0.0035791, z: 0, w: 0.0001185}
+      - time: 2.93
+        value: {x: 0.1154874, y: -0.0069818, z: 0.0003347, w: 0.9932844}
+        inSlope: {x: 0, y: 0.0033835, z: 0, w: 0.0000489}
+        outSlope: {x: 0, y: 0.0033835, z: 0, w: 0.0000489}
+      - time: 3.58
+        value: {x: 0.11548, y: 0.0016864, z: 0.0013425, w: 0.9933075}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: neck
+    humanoidBone: neck
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0809681, y: -0.0042913, z: -0.0669416, w: 0.9944569}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: -0.0727468, y: -0.0141945, z: -0.074949, w: 0.994429}
+        inSlope: {x: 0.0215914, y: 0, z: -0.0282951, w: -0.0001487}
+        outSlope: {x: 0.0215914, y: 0, z: -0.0282951, w: -0.0001487}
+      - time: 0.85
+        value: {x: -0.0627142, y: 0.0102814, z: -0.0939964, w: 0.9935421}
+        inSlope: {x: 0.0203575, y: 0.0263902, z: -0.0266961, w: -0.0013566}
+        outSlope: {x: 0.0203575, y: 0.0263902, z: -0.0266961, w: -0.0013566}
+      - time: 1.29
+        value: {x: -0.0538078, y: 0.0181715, z: -0.1029409, w: 0.9930648}
+        inSlope: {x: 0, y: 0.0201506, z: -0.0036755, w: -0.0014053}
+        outSlope: {x: 0, y: 0.0201506, z: -0.0036755, w: -0.0014053}
+      - time: 1.68
+        value: {x: -0.0622131, y: 0.0271398, z: -0.1037289, w: 0.9922869}
+        inSlope: {x: -0.0224743, y: 0.0044057, z: 0, w: 0}
+        outSlope: {x: -0.0224743, y: 0.0044057, z: 0, w: 0}
+      - time: 2.04
+        value: {x: -0.0706656, y: 0.0280168, z: -0.0953978, w: 0.9925325}
+        inSlope: {x: -0.0032682, y: 0, z: 0.0248056, w: 0.0011249}
+        outSlope: {x: -0.0032682, y: 0, z: 0.0248056, w: 0.0011249}
+      - time: 2.41
+        value: {x: -0.0713154, y: 0.0112499, z: -0.0855088, w: 0.9937182}
+        inSlope: {x: -0.0032091, y: -0.0360187, z: 0.0305709, w: 0.0019686}
+        outSlope: {x: -0.0032091, y: -0.0360187, z: 0.0305709, w: 0.0019686}
+      - time: 2.93
+        value: {x: -0.0809681, y: -0.0042913, z: -0.0669416, w: 0.9944569}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 3.58
+        value: {x: -0.0809681, y: -0.0042913, z: -0.0669416, w: 0.9944569}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: head
+    humanoidBone: head
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.1644476, y: 0.0617254, z: -0.1403813, w: 0.9743922}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: 0.1767173, y: 0.0384572, z: -0.1715473, w: 0.9684336}
+        inSlope: {x: 0.0287771, y: 0, z: -0.0470977, w: -0.0174344}
+        outSlope: {x: 0.0287771, y: 0, z: -0.0470977, w: -0.0174344}
+      - time: 0.85
+        value: {x: 0.1889187, y: 0.09341, z: -0.1873978, w: 0.9594094}
+        inSlope: {x: 0.0211056, y: 0.0636852, z: -0.0311667, w: -0.016285}
+        outSlope: {x: 0.0211056, y: 0.0636852, z: -0.0311667, w: -0.016285}
+      - time: 1.29
+        value: {x: 0.196977, y: 0.1129763, z: -0.2006281, w: 0.9529873}
+        inSlope: {x: 0, y: 0.0342338, z: -0.021499, w: -0.0040537}
+        outSlope: {x: 0, y: 0.0342338, z: -0.021499, w: -0.0040537}
+      - time: 1.68
+        value: {x: 0.1879304, y: 0.1238295, z: -0.207153, w: 0.9520694}
+        inSlope: {x: -0.0302297, y: 0, z: 0, w: 0}
+        outSlope: {x: -0.0302297, y: 0, z: 0, w: 0}
+      - time: 2.04
+        value: {x: 0.172312, y: 0.1136099, z: -0.1921659, w: 0.9594132}
+        inSlope: {x: 0, y: -0.0381737, z: 0.0489934, w: 0.0184647}
+        outSlope: {x: 0, y: -0.0381737, z: 0.0489934, w: 0.0184647}
+      - time: 2.41
+        value: {x: 0.1734668, y: 0.0920553, z: -0.1701436, w: 0.9656533}
+        inSlope: {x: 0, y: -0.0463892, z: 0.0366998, w: 0.0107826}
+        outSlope: {x: 0, y: -0.0463892, z: 0.0366998, w: 0.0107826}
+      - time: 2.93
+        value: {x: 0.172937, y: 0.072015, z: -0.1563487, w: 0.9697741}
+        inSlope: {x: -0.0018903, y: -0.0224422, z: 0.0255092, w: 0.0074923}
+        outSlope: {x: -0.0018903, y: -0.0224422, z: 0.0255092, w: 0.0074923}
+      - time: 3.58
+        value: {x: 0.1644476, y: 0.0617254, z: -0.1403813, w: 0.9743922}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: legL
+    humanoidBone: leftUpperLeg
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.304056, y: -0.0193208, z: 0.0043435, w: 0.9524483}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: kneeL
+    humanoidBone: leftLowerLeg
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.6616833, y: -0.0681767, z: -0.0490403, w: 0.7450652}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: feetL
+    humanoidBone: leftFoot
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.0971515, y: -0.048801, z: -0.0132832, w: 0.9939837}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: toesL
+    humanoidBone: leftToes
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0247577, y: -1e-7, z: 0, w: 0.9996935}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: legR
+    humanoidBone: rightUpperLeg
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.3207517, y: 0.0798833, z: 0.0008971, w: 0.9437882}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: kneeR
+    humanoidBone: rightLowerLeg
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.6670527, y: 0.0594409, z: 0.0764, w: 0.7386952}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: feetR
+    humanoidBone: rightFoot
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.1907445, y: 0.1375864, z: -0.0428556, w: 0.9710046}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: toesR
+    humanoidBone: rightToes
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.0723654, y: -1e-7, z: 0, w: 0.9973782}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: armL
+    humanoidBone: leftUpperArm
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0396835, y: 0.1815044, z: -0.7058548, w: -0.6835572}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: -0.0396835, y: 0.1815044, z: -0.7058548, w: -0.6835572}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.85
+        value: {x: -0.5589717, y: -0.0147271, z: -0.2708885, w: -0.7835517}
+        inSlope: {x: 0, y: 0, z: 0, w: -0.1769709}
+        outSlope: {x: 0, y: 0, z: 0, w: -0.1769709}
+      - time: 1.29
+        value: {x: 0.166953, y: 0.3328892, z: -0.3673038, w: -0.8522907}
+        inSlope: {x: 1.1358016, y: 0, z: 0, w: -0.012313}
+        outSlope: {x: 1.1358016, y: 0, z: 0, w: -0.012313}
+      - time: 1.68
+        value: {x: 0.5046892, y: -0.1001201, z: -0.0678116, w: -0.8547902}
+        inSlope: {x: 0.4565891, y: 0, z: 0.4821047, w: 0}
+        outSlope: {x: 0.4565891, y: 0, z: 0.4821047, w: 0}
+      - time: 2.04
+        value: {x: 0.6162978, y: -0.0465138, z: 0.0586696, w: -0.783946}
+        inSlope: {x: 0, y: 0.2582092, z: 0, w: 0}
+        outSlope: {x: 0, y: 0.2582092, z: 0, w: 0}
+      - time: 2.41
+        value: {x: 0.2994749, y: 0.3126982, z: -0.3216815, w: -0.8420544}
+        inSlope: {x: -1.1615465, y: 0, z: 0, w: 0}
+        outSlope: {x: -1.1615465, y: 0, z: 0, w: 0}
+      - time: 2.93
+        value: {x: -0.6391575, y: -0.0454408, z: -0.243329, w: -0.7281509}
+        inSlope: {x: 0, y: 0, z: 0, w: 0.1044861}
+        outSlope: {x: 0, y: 0, z: 0, w: 0.1044861}
+      - time: 3.58
+        value: {x: -0.0396835, y: 0.1815044, z: -0.7058548, w: -0.6835572}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: elbowL
+    humanoidBone: leftLowerArm
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -1e-7, y: 0.1184317, z: 0, w: 0.9929622}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: -1e-7, y: 0.1184317, z: 0, w: 0.9929622}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.85
+        value: {x: -0.0003555, y: 0.7046687, z: 0.0214996, w: 0.7092106}
+        inSlope: {x: 0, y: 0.6229634, z: 0, w: -0.5808061}
+        outSlope: {x: 0, y: 0.6229634, z: 0, w: -0.5808061}
+      - time: 1.29
+        value: {x: 0.0333105, y: 0.8899613, z: -0.041788, w: 0.452894}
+        inSlope: {x: 0, y: 0, z: 0, w: -0.0896739}
+        outSlope: {x: 0, y: 0, z: 0, w: -0.0896739}
+      - time: 1.68
+        value: {x: -0.0716019, y: 0.8881473, z: 0.1332494, w: 0.4339495}
+        inSlope: {x: -0.0066893, y: -0.0067861, z: 0, w: 0}
+        outSlope: {x: -0.0066893, y: -0.0067861, z: 0, w: 0}
+      - time: 2.04
+        value: {x: -0.0728212, y: 0.883632, z: 0.1327912, w: 0.4430102}
+        inSlope: {x: 0, y: 0, z: -0.0025369, w: 0}
+        outSlope: {x: 0, y: 0, z: -0.0025369, w: 0}
+      - time: 2.41
+        value: {x: 0.0075954, y: 0.9431323, z: -0.0082346, w: 0.3322287}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 2.93
+        value: {x: -0.0003716, y: 0.7367139, z: 0.0204896, w: 0.675894}
+        inSlope: {x: 0, y: -0.5601527, z: 0, w: 0.5613039}
+        outSlope: {x: 0, y: -0.5601527, z: 0, w: 0.5613039}
+      - time: 3.58
+        value: {x: -1e-7, y: 0.1184317, z: 0, w: 0.9929622}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: handL
+    humanoidBone: leftHand
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.36
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 0.85
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 1.29
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 1.68
+        value: {x: 0.008402, y: -0.0364379, z: -0.0832528, w: 0.9958266}
+        inSlope: {x: 0, y: -0.1020255, z: 0.1759509, w: 0}
+        outSlope: {x: 0, y: -0.1020255, z: 0.1759509, w: 0}
+      - time: 2.04
+        value: {x: 0.005469, y: -0.0824381, z: -0.0492337, w: 0.9953643}
+        inSlope: {x: -0.0160532, y: 0, z: 0, w: -0.0025625}
+        outSlope: {x: -0.0160532, y: 0, z: 0, w: -0.0025625}
+      - time: 2.41
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 2.93
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+      - time: 3.58
+        value: {x: -0.1949458, y: -0.0033221, z: -0.5803756, w: 0.7906638}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: armR
+    humanoidBone: rightUpperArm
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.0132601, y: 0.2648839, z: -0.7249673, w: 0.6356754}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: elbowR
+    humanoidBone: rightLowerArm
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -1e-7, y: -0.1204209, z: -1e-7, w: 0.9927229}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: handR
+    humanoidBone: rightHand
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.3453742, y: 0.0758203, z: 0.5613549, w: 0.7482304}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: thumbL
+    humanoidBone: leftThumbProximal
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0864144, y: 0.038678, z: -0.1160989, w: 0.9887151}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: fingersL
+    humanoidBone: leftIndexProximal
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: 0.0236474, y: 0.0560754, z: 0.0056188, w: 0.9981306}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: thumbR
+    humanoidBone: rightThumbProximal
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0475335, y: -0.0241893, z: 0.1702533, w: 0.9839559}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  - path: fingersR
+    humanoidBone: rightIndexProximal
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0021725, y: -0.0605445, z: -0.031891, w: 0.9976536}
+        inSlope: {x: 0, y: 0, z: 0, w: 0}
+        outSlope: {x: 0, y: 0, z: 0, w: 0}
+  m_PositionCurves:
+  - path: hip
+    humanoidBone: hips
+    curve:
+      m_Curve:
+      - time: 0
+        value: {x: -0.0014217, y: 2.0651706, z: -0.0084227}
+        inSlope: {x: 0, y: 0, z: 0}
+        outSlope: {x: 0, y: 0, z: 0}

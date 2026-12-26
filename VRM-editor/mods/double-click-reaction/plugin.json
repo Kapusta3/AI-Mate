@@ -1,0 +1,40 @@
+{
+  "scope": "scene",
+  "command": [
+    "python",
+    "-B",
+    "../../sdk/python/frame.py",
+    "main.py"
+  ],
+  "component": {
+    "name": "Реакция на двойной клик",
+    "params": {
+      "standingGestures": {
+        "type": "animations",
+        "label": "Случайные жесты стоя",
+        "default": [
+          "greet.fbx"
+        ]
+      },
+      "seated": {
+        "type": "animation",
+        "label": "Жест сидя",
+        "default": ""
+      },
+      "fade": {
+        "label": "Плавность жеста сидя (с)",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "default": 0.15
+      },
+      "standingFade": {
+        "label": "Плавность жестов стоя (с)",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "default": 0.6
+      }
+    }
+  }
+}

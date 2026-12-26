@@ -1,0 +1,273 @@
+{
+  "version": 3,
+  "objects": [
+    {
+      "id": "camera",
+      "name": "Камера",
+      "type": "camera",
+      "parent": null,
+      "visible": true,
+      "position": [
+        -1.4901161e-8,
+        0.5,
+        3.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "file": null,
+      "animation": null,
+      "far": 100,
+      "fov": 30,
+      "frameHeight": 1.5478142499923706,
+      "frameWidth": 0.7044524304194599,
+      "framed": true,
+      "margin": 1.15,
+      "near": 0.05
+    },
+    {
+      "id": "obj3",
+      "name": "Точечный свет ",
+      "type": "light",
+      "parent": null,
+      "visible": true,
+      "position": [
+        -0.04221478,
+        2.1693203,
+        0.43439034
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "file": null,
+      "animation": null,
+      "components": {
+        "pulse": {
+          "enabled": false,
+          "params": {
+            "depth": 0.77,
+            "frequency": 0.1
+          }
+        }
+      },
+      "color": [
+        0.48,
+        0.84,
+        1.0
+      ],
+      "intensity": 1.6,
+      "lightType": "point",
+      "range": 1.2999999523162842
+    },
+    {
+      "id": "obj5",
+      "name": "Направленный свет",
+      "type": "light",
+      "parent": null,
+      "visible": true,
+      "position": [
+        -0.75,
+        1.65,
+        3.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "file": null,
+      "animation": null,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "coneAngle": 90.0,
+      "intensity": 0.34,
+      "lightType": "directional",
+      "range": 4.5
+    },
+    {
+      "id": "obj7",
+      "name": "Мягкий боковой свет",
+      "type": "light",
+      "parent": null,
+      "visible": true,
+      "position": [
+        1.8,
+        1.1,
+        2.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "file": null,
+      "animation": null,
+      "color": [
+        0.88,
+        0.93,
+        1.0
+      ],
+      "coneAngle": 110.0,
+      "intensity": 0.15,
+      "lightType": "directional",
+      "range": 4.5
+    },
+    {
+      "id": "obj6",
+      "name": "inka",
+      "type": "model",
+      "parent": null,
+      "visible": true,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "file": "models/inka.vrm",
+      "animation": "mods/idle-variations/idle_breathe.fbx",
+      "components": {
+        "idle-variations": {
+          "enabled": true,
+          "params": {
+            "animations": [
+              "idle_breathe.fbx",
+              "idle_look.fbx",
+              "idle_hands.fbx",
+              "idle_feet.fbx",
+              "idle_stretch.fbx",
+              "idle_wait.fbx",
+              "idle_armup.fbx",
+              "idle_hip.fbx",
+              "[ready] Take Selfie.fbx"
+            ],
+            "fade": 0.8,
+            "maxDelay": 50.0,
+            "minDelay": 32.0
+          }
+        }
+      },
+      "applyRootMotion": true
+    }
+  ],
+  "mods": {
+    "double-click-reaction": {
+      "fade": 0.15000000000000002,
+      "seated": "",
+      "standingFade": 0.6,
+      "standingGestures": [
+        "greet.fbx"
+      ]
+    },
+    "drag-animation": {
+      "animation": "floating.fbx",
+      "fade": 0.2,
+      "throwEnabled": false,
+      "turn": 0,
+      "turnTime": 0.2
+    },
+    "head-pat": {
+      "gesture": false,
+      "radius": 1,
+      "strength": 1
+    },
+    "idle-variations": {
+      "animations": [
+        "idle_breathe.fbx",
+        "idle_look.fbx",
+        "idle_hands.fbx",
+        "idle_feet.fbx",
+        "idle_stretch.fbx",
+        "idle_wait.fbx",
+        "idle_armup.fbx",
+        "idle_hip.fbx",
+        "[ready] Take Selfie.fbx"
+      ],
+      "fade": 0.8,
+      "maxDelay": 35.0,
+      "minDelay": 18.0
+    },
+    "sit-on-edge": {
+      "animation": "sit_crosslegged.fbx",
+      "fade": 0.6000000000000001,
+      "fallAnimation": "Falling.anim",
+      "floorSnap": 200,
+      "holdSeconds": 1.0,
+      "maxDelay": 50.0,
+      "minDelay": 25.0,
+      "mood": "auto",
+      "riseAnimation": "Getting Up.anim",
+      "seatOffset": 0,
+      "snapDistance": 40,
+      "swingFeet": false,
+      "taskbar": true,
+      "variations": [
+        "sit_crosslegged.fbx",
+        "sit_crosslegs.fbx",
+        "sit_swinglegs.fbx",
+        "sit_toes.fbx",
+        "sit_handbetween.fbx",
+        "sit_legsup.fbx",
+        "sit_listless.fbx",
+        "sit_sorrow.fbx",
+        "sit_lookingaround.fbx"
+      ],
+      "verticalBand": 130,
+      "windows": true
+    },
+    "smooth-transitions": {
+      "minDuration": 0.25
+    }
+  },
+  "effects": {
+    "ps1": {
+      "affine": 1.0,
+      "ambient": 0.5700000000000001,
+      "colorBits": 5.0,
+      "diffuse": 1.5,
+      "dither": 3.0,
+      "renderScale": 1.0,
+      "snapGrid": 348,
+      "textureSize": 128,
+      "useVertexColors": false,
+      "view": "final"
+    }
+  },
+  "sceneLighting": true
+}

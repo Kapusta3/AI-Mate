@@ -1,0 +1,27 @@
+{
+  "variations": [
+    "sit_crosslegged.fbx",
+    "sit_crosslegs.fbx",
+    "sit_swinglegs.fbx",
+    "sit_toes.fbx",
+    "sit_handbetween.fbx",
+    "sit_legsup.fbx",
+    "sit_listless.fbx",
+    "sit_sorrow.fbx",
+    "sit_lookingaround.fbx"
+  ],
+  "minDelay": 25,
+  "maxDelay": 50,
+  "animation": "sit_crosslegged.fbx",
+  "windows": true,
+  "taskbar": true,
+  "lookAtEdge": true,
+  "swingFeet": false,
+  "snapDistance": 40,
+  "seatOffset": 0,
+  "fade": 0.6,
+  "mood": "auto",
+  "holdSeconds": 1.0,
+  "verticalBand": 130,
+  "floorSnap": 200
+}

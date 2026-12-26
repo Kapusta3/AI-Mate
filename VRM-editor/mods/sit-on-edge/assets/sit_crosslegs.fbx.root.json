@@ -1,0 +1,11 @@
+{
+  "bake_rotation": true,
+  "original_rotation": true,
+  "angle": 0,
+  "bake_y": true,
+  "height": "Original",
+  "offset": 0,
+  "bake_xz": true,
+  "original_xz": true,
+  "loop_pose": false
+}

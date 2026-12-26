@@ -1,0 +1,19 @@
+{
+  "grid": true,
+  "camera_gizmo": true,
+  "viewport_hints": false,
+  "project_panel": true,
+  "project_layout": {
+    "height": 264.0,
+    "folder": "mods/idle-variations/assets",
+    "preview_width": 182.84,
+    "tree_edge": null,
+    "preview_vrm": "models/inka.vrm",
+    "file_sort": "Name",
+    "file_sort_descending": false
+  },
+  "invert_vertical": false,
+  "orbit_speed": 2.3,
+  "ui_scale": 1.0,
+  "antialiasing": "msaa8x"
+}

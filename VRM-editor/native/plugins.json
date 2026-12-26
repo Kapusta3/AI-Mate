@@ -1,0 +1,156 @@
+{
+  "rotation": {
+    "name": "Вращение",
+    "kind": "component",
+    "params": {
+      "speed": {
+        "label": "Скорость по Y (°/с)",
+        "min": -360,
+        "max": 360,
+        "step": 1,
+        "default": 30
+      }
+    }
+  },
+  "pulse": {
+    "name": "Пульсация света",
+    "kind": "component",
+    "params": {
+      "frequency": {
+        "label": "Частота (Гц)",
+        "min": 0.1,
+        "max": 10,
+        "step": 0.1,
+        "default": 1
+      },
+      "depth": {
+        "label": "Глубина",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.5
+      }
+    }
+  },
+  "vhs": {
+    "name": "VHS",
+    "kind": "effect",
+    "params": {
+      "strength": {
+        "label": "Интенсивность",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.85
+      },
+      "bleed": {
+        "label": "Растекание цвета",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.62
+      },
+      "noise": {
+        "label": "Шум ленты",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.32
+      },
+      "tracking": {
+        "label": "Сбои трекинга",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.38
+      },
+      "tint": {
+        "label": "Холодный оттенок",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.55
+      }
+    }
+  },
+  "ps1": {
+    "name": "PS1",
+    "kind": "effect",
+    "params": {
+      "renderScale": {
+        "label": "Разрешение рендера",
+        "min": 0.1,
+        "max": 1,
+        "step": 0.01,
+        "default": 0.4
+      },
+      "snapGrid": {
+        "label": "Сетка вершин",
+        "min": 20,
+        "max": 400,
+        "step": 1,
+        "default": 120
+      },
+      "affine": {
+        "label": "Affine-текстуры",
+        "min": 0,
+        "max": 1,
+        "step": 0.01,
+        "default": 1
+      },
+      "colorBits": {
+        "label": "Бит на канал",
+        "min": 1,
+        "max": 8,
+        "step": 1,
+        "default": 5
+      },
+      "dither": {
+        "label": "Дизеринг",
+        "min": 0,
+        "max": 3,
+        "step": 0.05,
+        "default": 1
+      },
+      "textureSize": {
+        "label": "Размер текстур (0 = как есть)",
+        "min": 0,
+        "max": 1024,
+        "step": 16,
+        "default": 128
+      },
+      "ambient": {
+        "label": "Фоновый свет",
+        "min": 0,
+        "max": 1.5,
+        "step": 0.01,
+        "default": 0.55
+      },
+      "diffuse": {
+        "label": "Направленный свет",
+        "min": 0,
+        "max": 1.5,
+        "step": 0.01,
+        "default": 0.55
+      },
+      "useVertexColors": {
+        "label": "Цвета вершин",
+        "type": "bool",
+        "default": false
+      },
+      "view": {
+        "label": "Режим просмотра (диагностика)",
+        "type": "select",
+        "options": [
+          "final",
+          "albedo",
+          "uv",
+          "light",
+          "vcolor",
+          "flat"
+        ],
+        "default": "final"
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "animation": "floating.fbx",
+  "fade": 0.2,
+  "turn": 0,
+  "turnTime": 0.2,
+  "throwEnabled": false
+}

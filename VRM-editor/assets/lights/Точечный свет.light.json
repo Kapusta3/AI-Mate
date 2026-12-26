@@ -1,0 +1,9 @@
+{
+  "type": "light",
+  "name": "Точечный свет",
+  "lightType": "point",
+  "position": [0.5, 1.5, 1],
+  "color": [1, 1, 1],
+  "intensity": 2,
+  "range": 5
+}

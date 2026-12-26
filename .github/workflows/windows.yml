@@ -1,0 +1,45 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and validate Windows x64
+        run: ./tools/update/ci.ps1
+      - name: Check release version
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE) { throw 'Cannot list releases' }
+          foreach ($tag in $tags) {
+            if ($tag -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$v) { return }
+          }
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+      - name: Sign release
+        if: steps.check.outputs.tag
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: ./tools/update/sign.ps1
+      - name: Publish private release
+        if: steps.check.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: gh release create $env:TAG dist/AI-Mate-Windows-x64.zip dist/latest.json --target $env:GITHUB_SHA --title "AI Mate $env:TAG" --generate-notes --latest

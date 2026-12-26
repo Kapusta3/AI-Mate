@@ -1,0 +1,13 @@
+{
+  "camera": {
+    "distance": 3.2,
+    "fov": 30,
+    "height": 1
+  },
+  "disabledMods": [],
+  "effects": [],
+  "window": {
+    "height": 698,
+    "width": 736
+  }
+}

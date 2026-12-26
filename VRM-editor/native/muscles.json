@@ -1,0 +1,1074 @@
+{
+  "Spine Front-Back": {
+    "name": "Spine Front-Back",
+    "bone": "spine",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 0
+  },
+  "Spine Left-Right": {
+    "name": "Spine Left-Right",
+    "bone": "spine",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Spine Twist Left-Right": {
+    "name": "Spine Twist Left-Right",
+    "bone": "spine",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 2
+  },
+  "Chest Front-Back": {
+    "name": "Chest Front-Back",
+    "bone": "chest",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 0
+  },
+  "Chest Left-Right": {
+    "name": "Chest Left-Right",
+    "bone": "chest",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Chest Twist Left-Right": {
+    "name": "Chest Twist Left-Right",
+    "bone": "chest",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 2
+  },
+  "UpperChest Front-Back": {
+    "name": "UpperChest Front-Back",
+    "bone": "upperChest",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 0
+  },
+  "UpperChest Left-Right": {
+    "name": "UpperChest Left-Right",
+    "bone": "upperChest",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "UpperChest Twist Left-Right": {
+    "name": "UpperChest Twist Left-Right",
+    "bone": "upperChest",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 2
+  },
+  "Neck Nod Down-Up": {
+    "name": "Neck Nod Down-Up",
+    "bone": "neck",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 0
+  },
+  "Neck Tilt Left-Right": {
+    "name": "Neck Tilt Left-Right",
+    "bone": "neck",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Neck Turn Left-Right": {
+    "name": "Neck Turn Left-Right",
+    "bone": "neck",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 2
+  },
+  "Head Nod Down-Up": {
+    "name": "Head Nod Down-Up",
+    "bone": "head",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 0
+  },
+  "Head Tilt Left-Right": {
+    "name": "Head Tilt Left-Right",
+    "bone": "head",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Head Turn Left-Right": {
+    "name": "Head Turn Left-Right",
+    "bone": "head",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 2
+  },
+  "Left Shoulder Down-Up": {
+    "name": "Left Shoulder Down-Up",
+    "bone": "leftShoulder",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -15,
+    "max": 30,
+    "order": 0
+  },
+  "Left Shoulder Front-Back": {
+    "name": "Left Shoulder Front-Back",
+    "bone": "leftShoulder",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -15,
+    "max": 15,
+    "order": 1
+  },
+  "Left Arm Down-Up": {
+    "name": "Left Arm Down-Up",
+    "bone": "leftUpperArm",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -60,
+    "max": 100,
+    "order": 0
+  },
+  "Left Arm Front-Back": {
+    "name": "Left Arm Front-Back",
+    "bone": "leftUpperArm",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -100,
+    "max": 100,
+    "order": 1
+  },
+  "Left Arm Twist In-Out": {
+    "name": "Left Arm Twist In-Out",
+    "bone": "leftUpperArm",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Left Forearm Stretch": {
+    "name": "Left Forearm Stretch",
+    "bone": "leftLowerArm",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "flexMax": 80,
+    "extMax": 5,
+    "bend": true,
+    "order": 0
+  },
+  "Left Forearm Twist In-Out": {
+    "name": "Left Forearm Twist In-Out",
+    "bone": "leftLowerArm",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Left Hand Down-Up": {
+    "name": "Left Hand Down-Up",
+    "bone": "leftHand",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -80,
+    "max": 80,
+    "order": 0
+  },
+  "Left Hand In-Out": {
+    "name": "Left Hand In-Out",
+    "bone": "leftHand",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Left Upper Leg Front-Back": {
+    "name": "Left Upper Leg Front-Back",
+    "bone": "leftUpperLeg",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 50,
+    "order": 0
+  },
+  "Left Upper Leg In-Out": {
+    "name": "Left Upper Leg In-Out",
+    "bone": "leftUpperLeg",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -60,
+    "max": 60,
+    "order": 1
+  },
+  "Left Upper Leg Twist In-Out": {
+    "name": "Left Upper Leg Twist In-Out",
+    "bone": "leftUpperLeg",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -60,
+    "max": 60,
+    "order": 2
+  },
+  "Left Lower Leg Stretch": {
+    "name": "Left Lower Leg Stretch",
+    "bone": "leftLowerLeg",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "flexMax": 80,
+    "extMax": 5,
+    "bend": true,
+    "order": 0
+  },
+  "Left Lower Leg Twist In-Out": {
+    "name": "Left Lower Leg Twist In-Out",
+    "bone": "leftLowerLeg",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Left Foot Up-Down": {
+    "name": "Left Foot Up-Down",
+    "bone": "leftFoot",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "Left Foot Twist In-Out": {
+    "name": "Left Foot Twist In-Out",
+    "bone": "leftFoot",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -30,
+    "max": 30,
+    "order": 1
+  },
+  "Left Toes Up-Down": {
+    "name": "Left Toes Up-Down",
+    "bone": "leftToes",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "LeftHand.Index.1 Stretched": {
+    "name": "LeftHand.Index.1 Stretched",
+    "bone": "leftIndexProximal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "LeftHand.Index.2 Stretched": {
+    "name": "LeftHand.Index.2 Stretched",
+    "bone": "leftIndexIntermediate",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Index.3 Stretched": {
+    "name": "LeftHand.Index.3 Stretched",
+    "bone": "leftIndexDistal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Index.Spread": {
+    "name": "LeftHand.Index.Spread",
+    "bone": "leftIndexProximal",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "LeftHand.Middle.1 Stretched": {
+    "name": "LeftHand.Middle.1 Stretched",
+    "bone": "leftMiddleProximal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "LeftHand.Middle.2 Stretched": {
+    "name": "LeftHand.Middle.2 Stretched",
+    "bone": "leftMiddleIntermediate",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Middle.3 Stretched": {
+    "name": "LeftHand.Middle.3 Stretched",
+    "bone": "leftMiddleDistal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Middle.Spread": {
+    "name": "LeftHand.Middle.Spread",
+    "bone": "leftMiddleProximal",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "LeftHand.Ring.1 Stretched": {
+    "name": "LeftHand.Ring.1 Stretched",
+    "bone": "leftRingProximal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "LeftHand.Ring.2 Stretched": {
+    "name": "LeftHand.Ring.2 Stretched",
+    "bone": "leftRingIntermediate",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Ring.3 Stretched": {
+    "name": "LeftHand.Ring.3 Stretched",
+    "bone": "leftRingDistal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Ring.Spread": {
+    "name": "LeftHand.Ring.Spread",
+    "bone": "leftRingProximal",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "LeftHand.Little.1 Stretched": {
+    "name": "LeftHand.Little.1 Stretched",
+    "bone": "leftLittleProximal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "LeftHand.Little.2 Stretched": {
+    "name": "LeftHand.Little.2 Stretched",
+    "bone": "leftLittleIntermediate",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Little.3 Stretched": {
+    "name": "LeftHand.Little.3 Stretched",
+    "bone": "leftLittleDistal",
+    "axis": [
+      0,
+      0,
+      1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "LeftHand.Little.Spread": {
+    "name": "LeftHand.Little.Spread",
+    "bone": "leftLittleProximal",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "LeftHand.Thumb.1 Stretched": {
+    "name": "LeftHand.Thumb.1 Stretched",
+    "bone": "leftThumbMetacarpal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 0
+  },
+  "LeftHand.Thumb.2 Stretched": {
+    "name": "LeftHand.Thumb.2 Stretched",
+    "bone": "leftThumbProximal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 35,
+    "order": 0
+  },
+  "LeftHand.Thumb.3 Stretched": {
+    "name": "LeftHand.Thumb.3 Stretched",
+    "bone": "leftThumbDistal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 35,
+    "order": 0
+  },
+  "LeftHand.Thumb.Spread": {
+    "name": "LeftHand.Thumb.Spread",
+    "bone": "leftThumbMetacarpal",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -25,
+    "max": 25,
+    "order": 1
+  },
+  "Right Shoulder Down-Up": {
+    "name": "Right Shoulder Down-Up",
+    "bone": "rightShoulder",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -15,
+    "max": 30,
+    "order": 0
+  },
+  "Right Shoulder Front-Back": {
+    "name": "Right Shoulder Front-Back",
+    "bone": "rightShoulder",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -15,
+    "max": 15,
+    "order": 1
+  },
+  "Right Arm Down-Up": {
+    "name": "Right Arm Down-Up",
+    "bone": "rightUpperArm",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -60,
+    "max": 100,
+    "order": 0
+  },
+  "Right Arm Front-Back": {
+    "name": "Right Arm Front-Back",
+    "bone": "rightUpperArm",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -100,
+    "max": 100,
+    "order": 1
+  },
+  "Right Arm Twist In-Out": {
+    "name": "Right Arm Twist In-Out",
+    "bone": "rightUpperArm",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Right Forearm Stretch": {
+    "name": "Right Forearm Stretch",
+    "bone": "rightLowerArm",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "flexMax": 80,
+    "extMax": 5,
+    "bend": true,
+    "order": 0
+  },
+  "Right Forearm Twist In-Out": {
+    "name": "Right Forearm Twist In-Out",
+    "bone": "rightLowerArm",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Right Hand Down-Up": {
+    "name": "Right Hand Down-Up",
+    "bone": "rightHand",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -80,
+    "max": 80,
+    "order": 0
+  },
+  "Right Hand In-Out": {
+    "name": "Right Hand In-Out",
+    "bone": "rightHand",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -40,
+    "max": 40,
+    "order": 1
+  },
+  "Right Upper Leg Front-Back": {
+    "name": "Right Upper Leg Front-Back",
+    "bone": "rightUpperLeg",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -90,
+    "max": 50,
+    "order": 0
+  },
+  "Right Upper Leg In-Out": {
+    "name": "Right Upper Leg In-Out",
+    "bone": "rightUpperLeg",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -60,
+    "max": 60,
+    "order": 1
+  },
+  "Right Upper Leg Twist In-Out": {
+    "name": "Right Upper Leg Twist In-Out",
+    "bone": "rightUpperLeg",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -60,
+    "max": 60,
+    "order": 2
+  },
+  "Right Lower Leg Stretch": {
+    "name": "Right Lower Leg Stretch",
+    "bone": "rightLowerLeg",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "flexMax": 80,
+    "extMax": 5,
+    "bend": true,
+    "order": 0
+  },
+  "Right Lower Leg Twist In-Out": {
+    "name": "Right Lower Leg Twist In-Out",
+    "bone": "rightLowerLeg",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -90,
+    "max": 90,
+    "order": 2
+  },
+  "Right Foot Up-Down": {
+    "name": "Right Foot Up-Down",
+    "bone": "rightFoot",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "Right Foot Twist In-Out": {
+    "name": "Right Foot Twist In-Out",
+    "bone": "rightFoot",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -30,
+    "max": 30,
+    "order": 1
+  },
+  "Right Toes Up-Down": {
+    "name": "Right Toes Up-Down",
+    "bone": "rightToes",
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "RightHand.Index.1 Stretched": {
+    "name": "RightHand.Index.1 Stretched",
+    "bone": "rightIndexProximal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "RightHand.Index.2 Stretched": {
+    "name": "RightHand.Index.2 Stretched",
+    "bone": "rightIndexIntermediate",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Index.3 Stretched": {
+    "name": "RightHand.Index.3 Stretched",
+    "bone": "rightIndexDistal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Index.Spread": {
+    "name": "RightHand.Index.Spread",
+    "bone": "rightIndexProximal",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "RightHand.Middle.1 Stretched": {
+    "name": "RightHand.Middle.1 Stretched",
+    "bone": "rightMiddleProximal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "RightHand.Middle.2 Stretched": {
+    "name": "RightHand.Middle.2 Stretched",
+    "bone": "rightMiddleIntermediate",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Middle.3 Stretched": {
+    "name": "RightHand.Middle.3 Stretched",
+    "bone": "rightMiddleDistal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Middle.Spread": {
+    "name": "RightHand.Middle.Spread",
+    "bone": "rightMiddleProximal",
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "RightHand.Ring.1 Stretched": {
+    "name": "RightHand.Ring.1 Stretched",
+    "bone": "rightRingProximal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "RightHand.Ring.2 Stretched": {
+    "name": "RightHand.Ring.2 Stretched",
+    "bone": "rightRingIntermediate",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Ring.3 Stretched": {
+    "name": "RightHand.Ring.3 Stretched",
+    "bone": "rightRingDistal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Ring.Spread": {
+    "name": "RightHand.Ring.Spread",
+    "bone": "rightRingProximal",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "RightHand.Little.1 Stretched": {
+    "name": "RightHand.Little.1 Stretched",
+    "bone": "rightLittleProximal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -50,
+    "max": 50,
+    "order": 0
+  },
+  "RightHand.Little.2 Stretched": {
+    "name": "RightHand.Little.2 Stretched",
+    "bone": "rightLittleIntermediate",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Little.3 Stretched": {
+    "name": "RightHand.Little.3 Stretched",
+    "bone": "rightLittleDistal",
+    "axis": [
+      0,
+      0,
+      -1
+    ],
+    "min": -45,
+    "max": 45,
+    "order": 0
+  },
+  "RightHand.Little.Spread": {
+    "name": "RightHand.Little.Spread",
+    "bone": "rightLittleProximal",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 1
+  },
+  "RightHand.Thumb.1 Stretched": {
+    "name": "RightHand.Thumb.1 Stretched",
+    "bone": "rightThumbMetacarpal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -20,
+    "max": 20,
+    "order": 0
+  },
+  "RightHand.Thumb.2 Stretched": {
+    "name": "RightHand.Thumb.2 Stretched",
+    "bone": "rightThumbProximal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 35,
+    "order": 0
+  },
+  "RightHand.Thumb.3 Stretched": {
+    "name": "RightHand.Thumb.3 Stretched",
+    "bone": "rightThumbDistal",
+    "axis": [
+      -1,
+      0,
+      0
+    ],
+    "min": -40,
+    "max": 35,
+    "order": 0
+  },
+  "RightHand.Thumb.Spread": {
+    "name": "RightHand.Thumb.Spread",
+    "bone": "rightThumbMetacarpal",
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "min": -25,
+    "max": 25,
+    "order": 1
+  }
+}

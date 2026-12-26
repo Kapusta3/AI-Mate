@@ -1,0 +1,463 @@
+use super::*;
+use base64::Engine;
+use pulldown_cmark::{html, Event, Parser, Tag, TagEnd};
+fn markdown(s: &str) -> String {
+    let mut out = String::new();
+    html::push_html(
+        &mut out,
+        Parser::new(s).filter_map(|e| match e {
+            Event::Html(t) | Event::InlineHtml(t) => Some(Event::Text(t)),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+            | Event::End(TagEnd::Link | TagEnd::Image) => None,
+            other => Some(other),
+        }),
+    );
+    out
+}
+type Files = Vec<(String, String)>;
+fn attach(u: Ui, files: Sig<Files>, list: web_sys::FileList) {
+    if u.prefs.get_untracked().general.block_files {notify("Вложения отключены в настройках ИИ".into());return}
+    // FileList is live and becomes empty after clearing the picker or returning from drop.
+    let picked: Vec<_> = (0..list.length()).filter_map(|i| list.get(i)).collect();
+    let id = u.page.with_untracked(|p| p.id);
+    spawn_local(async move {
+        for f in picked {
+            if f.size() > 20. * 1024. * 1024. {
+                notify("Лимит вложений — 20 МБ".into());
+                break;
+            }
+            let Ok(buf) = wasm_bindgen_futures::JsFuture::from(f.array_buffer()).await else {
+                notify("Не удалось прочитать файл".into());
+                continue;
+            };
+            if u.busy.get_untracked() || id != u.page.with_untracked(|p| p.id) {
+                return;
+            }
+            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+            let plain = bytes.len() <= 1024 * 1024
+                && !bytes.contains(&0)
+                && std::str::from_utf8(&bytes).is_ok();
+            let mime = match f.type_().as_str() {
+                "image/png" => "image/png",
+                "image/jpeg" => "image/jpeg",
+                "image/webp" => "image/webp",
+                "image/gif" => "image/gif",
+                "application/pdf" => "application/pdf",
+                _ if plain => "text/plain",
+                _ => "application/octet-stream",
+            };
+            let url = format!(
+                "data:{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            );
+            if files.with_untracked(|v| v.iter().map(|t| t.1.len()).sum::<usize>()) + url.len()
+                > 20 * 1024 * 1024 * 4 / 3 + 64
+            {
+                notify("Лимит вложений — 20 МБ".into());
+                break;
+            }
+            files.update(|v| v.push((f.name(), url)));
+        }
+    })
+}
+#[component]
+pub fn Chat() -> impl IntoView {
+    let u = ui();
+    let Ui {
+        tab,
+        page,
+        draft,
+        prefs,
+        history,
+        busy,
+        pending,
+        options,
+        ..
+    } = u;
+    let query = sig::<String>();
+    let cut = sig::<Option<usize>>();
+    let partial = sig::<String>();
+    let files = sig::<Files>();
+    let bottom = NodeRef::<leptos::html::Div>::new();
+    let editor = NodeRef::<leptos::html::Textarea>::new();
+    let focus = move || {
+        request_animation_frame(move || {
+            if let Some(el) = editor.get_untracked() {
+                let _ = el.focus();
+            }
+            if let Some(el) = bottom.get_untracked() {
+                el.scroll_into_view()
+            }
+        })
+    };
+    let welcome = Memo::new(move |_| !pending.get() && page.with(|p| p.turns.is_empty()));
+    let title = move || {
+        page.with(|p| {
+            p.chats
+                .iter()
+                .find(|c| c.0 == p.id)
+                .map(|c| c.1.clone())
+                .unwrap_or_default()
+        })
+    };
+    let load = move |id: i64, action: &'static str, text: String| {
+        if busy.get_untracked() {
+            return;
+        }
+        let send = matches!(action, "send" | "retry");
+        if send && text.trim().is_empty() && files.with_untracked(Vec::is_empty) {
+            return;
+        }
+        busy.set(true);
+
+        pending.set(send);
+        if send {
+            partial.set(String::new());
+            focus()
+        }
+        let outgoing=if send {files.get_untracked()}else{vec![]};
+        let input = Input {
+            id,
+            text,
+            arg: if action == "retry" {
+                "fallback".into()
+            } else {
+                String::new()
+            },
+            cut: cut.get_untracked(),
+            files: outgoing,
+            ..op(action)
+        };
+        spawn_local(async move {
+            let result: Result<Page, String> = match action {
+                "send" | "retry" => call("send_message", input).await,
+                "open" => {
+                    async {
+                        let (old, changed) =
+                            page.with_untracked(|p| (p.id, p.draft != draft.get_untracked()));
+                        if changed && cut.get_untracked().is_none() {
+                            let _: Page = work(Input {
+                                id: old,
+                                text: draft.get_untracked(),
+                                ..op("draft")
+                            })
+                            .await?;
+                        }
+                        call("open_chat", input).await
+                    }
+                    .await
+                }
+                _ => work(input).await,
+            };
+            match result {
+                Ok(p) => {
+                    if action != "rename" {
+                        draft.set(p.draft.clone());
+                        files.set(vec![]);
+                        cut.set(None)
+                    }
+                    page.set(p);
+                    history.set(false);
+                    focus()
+                }
+                Err(e) => notify(e),
+            }
+            busy.set(false);
+            pending.set(false);
+        });
+    };
+    let submit = move || load(page.with_untracked(|p| p.id), "send", draft.get_untracked());
+    let progress = move || {
+        if pending.get_untracked() {
+            spawn_local(async move {
+                if let Ok(t) = call::<String>("progress", Input::default()).await {
+                    if !t.is_empty() && partial.get_untracked() != t {
+                        partial.set(t);
+                        request_animation_frame(move || {
+                            if let Some(el) = bottom.get_untracked() {
+                                el.scroll_into_view()
+                            }
+                        })
+                    }
+                }
+            })
+        }
+    };
+    set_interval(progress, Duration::from_millis(180));
+    let show_history = move |e: web_sys::MouseEvent| {
+        e.stop_propagation();
+        history.update(|v| *v = !*v)
+    };
+    let catalog = sig::<Vec<(String, Vec<String>)>>();
+    let fetching = sig::<bool>();
+    let load_models = move || {
+        if fetching.get_untracked() {
+            return;
+        }
+        let config = options.get_untracked().active;
+        if config.name.is_empty() {
+            return;
+        }
+        fetching.set(true);
+        spawn_local(async move {
+            let result = call::<Vec<(String, Vec<String>)>>(
+                "models",
+                Input {
+                    config: config.clone(),
+                    ..Default::default()
+                },
+            )
+            .await;
+            if options
+                .with_untracked(|o| o.active.name == config.name && o.active.url == config.url)
+            {
+                match result {
+                    Ok(v) => {
+                        if v.is_empty() {
+                            notify("Каталог пуст. Укажите модель в подключениях.".into())
+                        }
+                        if u.cfg.with_untracked(|c|c.name==config.name && c.url==config.url){u.models.set(v.clone())}
+                        catalog.set(v)
+                    }
+                    Err(e) => notify(e),
+                }
+            }
+            fetching.set(false);
+        })
+    };
+    let profile = Memo::new(move |_| {
+        options.with(|o| (o.active.name.clone(), o.active.url.clone(), o.active.codex))
+    });
+    Effect::new(move |_| {
+        let (_, _, codex) = profile.get();
+        catalog.set(vec![]);
+        if codex || options.with_untracked(|o| !o.active.model.is_empty()) {
+            load_models()
+        }
+    });
+    let levels = move || {
+        options.with(|o| {
+            let id = &o.active.model;
+            if !o.active.codex {
+                return vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()];
+            }
+            catalog.with(|v| {
+                if id.is_empty() {
+                    return ["low", "medium", "high"]
+                        .into_iter()
+                        .filter(|level| {
+                            !v.is_empty() && v.iter().all(|m| m.1.iter().any(|e| e == level))
+                        })
+                        .map(String::from)
+                        .collect();
+                }
+                v.iter()
+                    .find(|m| &m.0 == id)
+                    .map(|m| m.1.clone())
+                    .unwrap_or_default()
+            })
+        })
+    };
+    let select = move |model: bool, value: String| {
+        let mut c = options.get_untracked().active;
+        if model {
+            c.model = value;
+            c.effort.clear()
+        } else {
+            c.effort = value
+        }
+        u.cfg.set(c);
+        u.connect(false)
+    };
+    let steps = move || {
+        let mut v = levels();
+        v.truncate(4);
+        let current = options.with(|o| o.active.effort.clone());
+        if !current.is_empty() && !v.contains(&current) {
+            if v.len() == 4 {
+                v.pop();
+            }
+            v.push(current)
+        }
+        v.insert(0, String::new());
+        v
+    };
+    let preview = sig::<Option<String>>();
+    let effort = move || {
+        preview
+            .get()
+            .unwrap_or_else(|| options.with(|o| o.active.effort.clone()))
+    };
+    let position = move || {
+        steps()
+            .iter()
+            .position(|v| v == &effort())
+            .unwrap_or_default()
+    };
+    let model = move || options.with(|o| pretty(&o.active.model));
+    let greeting=RwSignal::new(next_greeting());
+    let new_chat = move |_| {
+        greeting.set(next_greeting());
+        query.set(String::new());
+        load(0, "open", String::new())
+    };
+    let copy = move |text| u.run(Input { text, ..op("copy") });
+    let win = || web_sys::window().unwrap();
+    let editing = move || cut.get().is_some();
+    view! {
+    <div class="chat screen" hidden=move||tab.get()!=0||u.dots.get() class:home=move||welcome.get()
+    on:dragover=move|e|e.prevent_default() on:drop=move|e|{e.prevent_default();if let Some(list)=e.data_transfer().and_then(|d|d.files()){attach(u,files,list)}}>
+    <div class="rail glass" hidden=history><button title="История" on:click=show_history><i>""</i></button><button title="Новый чат" disabled=busy on:click=new_chat><i>""</i></button></div>
+    <button class="scrim" hidden=move||!history.get() on:click=show_history aria-label="Закрыть историю"></button><aside class="glass drawer" class:expanded=history inert=move||(!history.get()).then_some("")>
+    <div class="row"><strong>"История"</strong><button on:click=show_history>"×"</button></div>
+    <button class="pill" disabled=busy on:click=new_chat>"+ Новый чат"</button>
+    <input placeholder="Поиск по названию" prop:value=query on:input=move|e|query.set(event_target_value(&e))/>
+    <small>"Диалоги на устройстве"</small><div class="list"><small hidden=move||page.with(|p|p.chats.iter().any(|c|c.1.to_lowercase().contains(&query.get().to_lowercase())))>"Диалогов нет"</small>{move||{let q=query.get().to_lowercase();page.with(|p|p.chats.iter().filter(|c|c.1.to_lowercase().contains(&q)).cloned().map(|(id,name)|view!{
+    <button disabled=busy class:active=move||page.with(|p|p.id==id) on:click=move |_|load(id,"open",String::new())>{name}</button>}).collect_view())}}</div>
+    <button disabled=busy on:click=move |_|load(page.with_untracked(|p|p.id),"open",String::new())>"Обновить историю"</button>
+    </aside>
+    <div class="conversation" on:click=move |_|history.set(false)>
+    <div class="hello" hidden=move||!welcome.get()><h1>"твоя "{move||prefs.with(|p|p.name.clone())}</h1><div>{greeting}</div></div>
+    <div class="thread" hidden=move||welcome.get() style:font-size=move||format!("{}px",16+prefs.with(|p|p.scale.clamp(-3,8)))>
+    <div class="row topic"><strong>{title}</strong><div>
+    <button title="Переименовать" disabled=busy on:click=move |_|{if let Ok(Some(t))=win().prompt_with_message_and_default("Название чата",&title()){load(page.with_untracked(|p|p.id),"rename",t)}}><i>""</i></button>
+    <button title="Удалить чат" disabled=busy on:click=move |_|{if win().confirm_with_message("Удалить этот диалог?").unwrap_or(false){load(page.with_untracked(|p|p.id),"delete",String::new())}}><i>""</i></button></div></div>
+    {move||page.with(|p|p.turns.iter().cloned().enumerate().map(|(n,(q,a))|{
+    let mut thumbs=p.previews.get(n).cloned().unwrap_or_default();
+    let mut q=q;
+    if thumbs.is_empty(){
+        while let Some((body,tag))=q.rsplit_once("\n[Вложение: "){
+            let Some(name)=tag.strip_suffix(']') else{break};
+            thumbs.insert(0,(name.into(),String::new()));q=body.to_owned();
+        }
+    }
+    let q1=q.clone();let q2=q.clone();let answer=markdown(&a);
+    let (ms,t)=p.stats[n];let last=n+1==p.turns.len();
+    view!{
+    {sent_files(thumbs)}
+    <div class="question glass" hidden=q.is_empty()><span>{q.clone()}</span><button title="Копировать" on:click=move |_|copy(q1.clone())><i>""</i></button>
+    <button title="Изменить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q2.clone());focus()}><i>""</i></button></div>
+    <div class="row meta"><span>{move||prefs.with(|p|p.name.clone())}{format!("  ·  {:.1} с{}",ms as f64/1000.,t.map(|x|format!("  ·  {x} ток.")).unwrap_or_default())}</span>
+    <div><button title="Копировать" on:click=move |_|copy(a.clone())><i>""</i></button>
+    <button hidden=!last title="Повторить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q.clone());load(page.with_untracked(|p|p.id),"retry",q.clone())}><i>""</i></button></div></div>
+    <div class="answer" inner_html=answer></div>
+    }}).collect_view())}
+    <div hidden=move||!pending.get()>{move||if pending.get(){sent_files(files.get())}else{().into_any()}}<div class="question glass" hidden=move||draft.with(String::is_empty)>{draft}</div><div class="live">{move||if partial.with(String::is_empty){"Жду ответ…".into()}else{partial.get()}}</div></div>
+    <div node_ref=bottom></div>
+    </div>
+    <div class="composer">
+    <button hidden=move||!editing() on:click=move |_|{cut.set(None);draft.set(page.with_untracked(|p|p.draft.clone()))}>"Отменить замену ветки ×"</button>
+    <div class="attachments" hidden=move||pending.get()||files.with(Vec::is_empty)>{move||files.with(|v|v.iter().enumerate().map(|(i,(name,url))|{
+    let pic=url.starts_with("data:image/");
+    let ext=name.rsplit_once('.').map(|x|x.1.to_uppercase()).unwrap_or("Файл".into());
+    let name=name.clone();
+    view!{<div class="attachment" data-text=if url.starts_with("data:text/plain;"){url.clone()}else{String::new()} class:picture=pic title=name.clone()>
+    {if pic {view!{<img src=url.clone() alt=name.clone()/>}.into_any()}else{view!{<i>""</i><div><strong>{name.clone()}</strong><small>{ext}</small></div>}.into_any()}}
+    <button title="Удалить вложение" disabled=busy on:click=move |_|files.update(|v|{v.remove(i);})>"×"</button></div>}
+    }).collect_view())}</div>
+    <div class="compose-line">
+    <textarea node_ref=editor rows="1" disabled=busy placeholder="Поручите что угодно" prop:value=draft
+    on:paste=move |e|{if let Some(list)=e.clipboard_data().and_then(|d|d.files()).filter(|v|v.length()>0){e.prevent_default();attach(u,files,list)}}
+    on:input=move|e|draft.set(event_target_value(&e)) on:keydown=move|e|{if e.key()=="Enter"&&!e.shift_key()&&!e.is_composing(){e.prevent_default();submit()}}></textarea>
+    </div>
+    <div class="row controls">
+    <label class="plus" title="Добавить файлы"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
+    <input type="file" multiple hidden disabled=busy on:change=move|e|{let input=event_target::<web_sys::HtmlInputElement>(&e);if let Some(list)=input.files(){attach(u,files,list)}input.set_value("")}/></label>
+    <button class="gold" title="Подключения" on:click=move |_|u.ai_settings()>{move||options.with(|o|o.active.name.clone())}</button>
+    <details class="thinking"><summary>{model}<span>{move||effort_label(&effort())}</span></summary>
+    <div class="efforts">
+    <details class="models"><summary><i>""</i>{model}<span>{move||effort_label(&effort())}</span>" ›"</summary>
+    <div class="choices">
+    <button disabled=fetching on:click=move |_|load_models()>"Обновить модели"</button>
+    {move||{let c=options.get().active;let mut ids=catalog.get().into_iter().map(|m|m.0).collect::<Vec<_>>();
+    if c.codex{ids.insert(0,String::new())}
+    ids.into_iter().map(|id|{let label=pretty(&id);view!{<button class:active=id==c.model disabled=busy on:click=move |_|select(true,id.clone())>{label}</button>}}).collect_view()}}
+    <hr/>
+    {move||std::iter::once(String::new()).chain(levels()).map(|value|{
+    let label=effort_label(&value);let current=value.clone();
+    view!{<button class:active=move||effort()==current disabled=busy on:click=move |_|select(false,value.clone())>{label}</button>}
+    }).collect_view()}</div></details>
+    <div class="track" hidden=move||steps().len()<2 style=move||format!("--index:{}",position() as f32/steps().len().saturating_sub(1).max(1) as f32)>
+    <div class="dots">{move||steps().into_iter().map(|v|view!{<b title=effort_label(&v)></b>}).collect_view()}</div>
+    <input type="range" aria-label="Глубина рассуждения" disabled=busy min="0" max=move||steps().len().saturating_sub(1).to_string() step="1" prop:value=move||position().to_string()
+    on:input=move|e|preview.set(steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()).cloned())
+    on:change=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){select(false,v.clone())}preview.set(None)}/>
+    </div></div></details>
+    <button class="send" title="Отправить" hidden=pending disabled=move||busy.get()||(draft.with(|s|s.trim().is_empty())&&files.with(Vec::is_empty)) on:click=move |_|submit()><i>""</i></button>
+    <button hidden=move||!pending.get() on:click=move |_|spawn_local(async{let _=call::<()>("stop",Input::default()).await;})>"■ Стоп"</button></div>
+    </div>
+    <div class="modes glass" hidden=move||!welcome.get()><button class="active" on:click=move |_|focus()><i>""</i>"Чат"</button><button on:click=move |_|u.go(6)><i>""</i>"Инструменты"</button></div>
+    </div></div>
+    }
+}
+
+pub(super) fn effort_label(v: &str) -> String {
+    match v {
+        "" => "Авто",
+        "none" => "Без рассуждения",
+        "minimal" => "Минимальное",
+        "low" => "Лёгкое",
+        "medium" => "Стандартное",
+        "high" => "Расширенное",
+        "xhigh" => "Углублённое",
+        "max" => "Максимальное",
+        "ultra" => "Ультра",
+        "persistent" => "Длительное",
+        other => other,
+    }
+    .to_owned()
+}
+
+pub(super) fn pretty(id: &str) -> String {
+    if id.is_empty() {
+        return "Авто".into();
+    }
+    if let Some(t) = id.strip_prefix("gpt-") {
+        let mut words = t.split('-');
+        let mut out = format!("GPT-{}", words.next().unwrap_or_default());
+        for w in words {
+            let mut chars = w.chars();
+            if let Some(c) = chars.next() {
+                out.push(' ');
+                out.extend(c.to_uppercase());
+                out.push_str(chars.as_str())
+            }
+        }
+        out
+    } else {
+        id.into()
+    }
+}
+
+fn sent_files(items:Files)->AnyView{
+    if items.is_empty(){return ().into_any()}
+    view!{<div class="sent-files">{items.into_iter().map(|(name,url)|{
+        if url.starts_with("data:image/"){view!{<button class="preview-file" title=name.clone()><img loading="lazy" alt=name.clone() src=url/></button>}.into_any()}
+        else if url.starts_with("data:text/plain;"){view!{<button class="preview-file" title=name.clone() data-text=url><span><i>""</i>{name.clone()}</span></button>}.into_any()}
+        else{view!{<span title=name.clone()><i>""</i>{name.clone()}</span>}.into_any()}
+    }).collect_view()}</div>}.into_any()
+}
+fn next_greeting()->String{
+    let lines=[
+    "Что создадим сегодня?","С чего начнём?","Что у тебя на уме?","О чём поговорим?","Какие планы на сегодня?",
+    "Есть идея, которую давно хочется проверить?","Давай разберёмся вместе.","Что сегодня хочется попробовать?","Есть минутка поболтать?","Как проходит день?",
+    "Нужен взгляд со стороны?","Давай начнём с самого интересного.","Какая задача сейчас главная?","Расскажи, что задумал.","Над чем поработаем?",
+    "Что нового у тебя?","Готова слушать.","Чем могу помочь прямо сейчас?","Что будем придумывать?","Давай соберём мысли в кучу.",
+    "Есть вопрос без ответа?","Какое дело давно ждёт своего часа?","Начнём с маленького шага?","Что хочется узнать?","Давай придумаем что-нибудь неожиданное.",
+    "Продолжим работу или просто поболтаем?","Что тебя сегодня вдохновило?","Покажешь, над чем работаешь?","Нужна свежая идея?","Как настроение?",
+    "Давай найдём простое решение.","Что сегодня в приоритете?","Может, устроим мозговой штурм?","Какие новости?","О чём думаешь в последнее время?",
+    "Что хочется изменить?","Есть что обсудить?","Какой вопрос разберём первым?","Где пригодится моя помощь?","Давай посмотрим, что получится.",
+    "Какую идею развиваем?","Что сегодня удивило?","Хочешь составить план?","Я здесь. Рассказывай.","Чем займёмся в этот раз?",
+    "Какая мысль не даёт покоя?","С чем помочь сегодня?","Что бы ты хотел упростить?","Пойдём от идеи к делу?","Слушаю тебя."
+    ];
+    let mut bag=local("greetingBag").split(',').filter_map(|s|s.parse::<usize>().ok()).filter(|&n|n<lines.len()).collect::<Vec<_>>();
+    if bag.is_empty(){
+        bag=(0..lines.len()).collect();
+        for n in (1..bag.len()).rev(){bag.swap(n,(js_sys::Math::random()*(n+1) as f64)as usize)}
+        if local("greetingLast")==lines[*bag.last().unwrap()]{bag.reverse()}
+    }
+    let phrase=lines[bag.pop().unwrap()];
+    remember("greetingLast",phrase);
+    remember("greetingBag",&bag.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
+    phrase.into()
+}

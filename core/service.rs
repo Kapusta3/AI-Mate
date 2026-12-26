@@ -1,0 +1,143 @@
+use crate::protocol::{Reply, Request};
+use std::io::{self, BufRead, Write};
+
+pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut messages = Vec::new();
+    let mut turns = Vec::new();
+    let mut previous = None;
+    let mut session = None;
+    let mut prepared=false;
+    let mut current_chat = None;
+    let mut last_instruction = String::new();
+    for line in input.lines() {
+        let mut instruction = String::new();
+        let mut attachments = Vec::new();
+        let mut request = serde_json::from_str::<Request>(&line?);
+        if let Ok(Request::Prepare{target,instruction})=request{
+            if target.profile.codex && session.is_none(){
+                previous=Some(target.profile.clone());
+                last_instruction=instruction;
+                session=crate::codex_session::Session::start(&target.profile.model,&target.profile.effort,&last_instruction).ok();
+                prepared=session.is_some();
+            }
+            serde_json::to_writer(&mut output,&Reply::Ready)?;
+            writeln!(output)?;
+            output.flush()?;
+            continue
+        }
+        let desktop=matches!(request,Ok(Request::Converse{..}));
+        if let Ok(Request::Converse {
+            instruction: custom,
+            image,
+            files,
+            target,
+            text,
+            chat,
+            history,
+        }) = request
+        {
+            // The first saved turn receives its database ID after the answer.
+            let assigned=current_chat==Some(0) && chat>0 && !history.is_empty() && turns==history;
+            if previous.as_ref()!=Some(&target.profile) || (!prepared &&
+                ((!assigned && current_chat!=Some(chat)) || turns!=history || turns.len()>=12))
+            {
+                session = None;
+            }
+            instruction = custom;
+            current_chat = Some(chat);
+            attachments = files;
+            if let Some(url) = image {
+                attachments.push(("image".into(), url))
+            }
+            previous = Some(target.profile.clone());
+            turns = history;
+            request = Ok(Request::Stream { target, text });
+        }
+        if instruction != last_instruction {
+            session = None;
+            last_instruction = instruction;
+        }
+        let streaming = matches!(request, Ok(Request::Stream { .. }));
+        let reply = match request {
+            Ok(Request::Status) => Reply::Ready,
+            Ok(Request::Check { target }) => match target.models() {
+                Ok(models) => Reply::Models { models },
+                Err(message) => Reply::Error { message },
+            },
+            Ok(Request::Chat { target, text } | Request::Stream { target, text })
+                if !text.trim().is_empty() =>
+            {
+                if previous.as_ref() != Some(&target.profile) {
+                    session = None;
+                    turns.clear();
+                    previous = Some(target.profile.clone());
+                }
+                let text = text.trim().to_owned();
+                let result = if target.profile.codex {
+                    (|| {
+                        let mut prompt = text.clone();
+                        if session.is_none() || prepared {
+                            if !turns.is_empty() {
+                                prompt=format!("История диалога в парах вопрос-ответ (JSON)\n{}\nНовое сообщение\n{}",serde_json::json!(turns),text);
+                            }
+                            prepared=false;
+                        }
+                        if session.is_none(){
+                            session = Some(crate::codex_session::Session::start(
+                                &target.profile.model,
+                                &target.profile.effort,
+                                &last_instruction,
+                            )?);
+                        }
+                        session
+                            .as_mut()
+                            .unwrap()
+                            .ask(&prompt, &attachments, |delta| {
+                                if streaming {
+                                    let _ = serde_json::to_writer(
+                                        &mut output,
+                                        &Reply::Delta { text: delta.into() },
+                                    );
+                                    let _ = writeln!(output);
+                                    let _ = output.flush();
+                                }
+                            })
+                    })()
+                } else {
+                    target.chat(&turns, &text, &attachments, &last_instruction)
+                };
+                match result {
+                    Ok((answer, tokens)) => {
+                        turns.push((text.clone(), answer.clone()));
+                        if turns.len() > 12 {
+                            turns.remove(0);
+                        }
+                        if !desktop{messages.extend([text.clone(), answer.clone()]);}
+                        Reply::Answer {
+                            text,
+                            answer,
+                            tokens,
+                        }
+                    }
+                    Err(message) => {
+                        session = None;
+                        Reply::Error { message }
+                    }
+                }
+            }
+            Ok(Request::History) => Reply::History {
+                messages: messages.clone(),
+            },
+            Ok(Request::Send { text }) if !text.trim().is_empty() => {
+                let text = text.trim().to_owned();
+                messages.push(text.clone());
+                Reply::Accepted { text }
+            }
+            _ => Reply::Invalid,
+        };
+        serde_json::to_writer(&mut output, &reply)?;
+        writeln!(output)?;
+        output.flush()?;
+    }
+    Ok(())
+}

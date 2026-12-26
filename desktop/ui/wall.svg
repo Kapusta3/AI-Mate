@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 960" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="ridge"><stop stop-color="#f6a675"/><stop offset=".27" stop-color="#f0a3ab" stop-opacity=".12"/><stop offset=".56" stop-color="#ae70ff" stop-opacity=".08"/><stop offset="1" stop-color="#9b87ff"/></linearGradient>
+<filter id="dust"><feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="flow" d="M-50 422C217 286 295 795 610 790S992 240 1490 442"/>
+</defs>
+<g stroke="url(#ridge)" fill="none" stroke-width=".85">
+<use href="#flow" transform="translate(0 0) skewY(0.00)" opacity="0.38"/>
+<use href="#flow" transform="translate(0 10) skewY(-0.23)" opacity="0.37"/>
+<use href="#flow" transform="translate(0 20) skewY(-0.46)" opacity="0.35"/>
+<use href="#flow" transform="translate(0 30) skewY(-0.69)" opacity="0.32"/>
+<use href="#flow" transform="translate(0 40) skewY(-0.92)" opacity="0.28"/>
+<use href="#flow" transform="translate(0 50) skewY(-1.15)" opacity="0.23"/>
+<use href="#flow" transform="translate(0 60) skewY(-1.38)" opacity="0.19"/>
+<use href="#flow" transform="translate(0 70) skewY(-1.61)" opacity="0.16"/>
+<use href="#flow" transform="translate(0 80) skewY(-1.84)" opacity="0.13"/>
+<use href="#flow" transform="translate(0 90) skewY(-2.07)" opacity="0.12"/>
+<use href="#flow" transform="translate(0 100) skewY(-2.30)" opacity="0.12"/>
+<use href="#flow" transform="translate(0 110) skewY(-2.53)" opacity="0.14"/>
+<use href="#flow" transform="translate(0 120) skewY(-2.76)" opacity="0.17"/>
+<use href="#flow" transform="translate(0 130) skewY(-2.99)" opacity="0.21"/>
+<use href="#flow" transform="translate(0 140) skewY(-3.22)" opacity="0.26"/>
+<use href="#flow" transform="translate(0 150) skewY(-3.45)" opacity="0.30"/>
+<use href="#flow" transform="translate(0 160) skewY(-3.68)" opacity="0.34"/>
+<use href="#flow" transform="translate(0 170) skewY(-3.91)" opacity="0.36"/>
+<use href="#flow" transform="translate(0 180) skewY(-4.14)" opacity="0.38"/>
+<use href="#flow" transform="translate(0 190) skewY(-4.37)" opacity="0.38"/>
+<use href="#flow" transform="translate(0 200) skewY(-4.60)" opacity="0.36"/>
+<use href="#flow" transform="translate(0 210) skewY(-4.83)" opacity="0.34"/>
+<use href="#flow" transform="translate(0 220) skewY(-5.06)" opacity="0.30"/>
+<use href="#flow" transform="translate(0 230) skewY(-5.29)" opacity="0.25"/>
+<use href="#flow" transform="translate(0 240) skewY(-5.52)" opacity="0.21"/>
+<use href="#flow" transform="translate(0 250) skewY(-5.75)" opacity="0.17"/>
+<use href="#flow" transform="translate(0 260) skewY(-5.98)" opacity="0.14"/>
+<use href="#flow" transform="translate(0 270) skewY(-6.21)" opacity="0.12"/>
+<use href="#flow" transform="translate(0 280) skewY(-6.44)" opacity="0.12"/>
+<use href="#flow" transform="translate(0 290) skewY(-6.67)" opacity="0.13"/>
+<use href="#flow" transform="translate(0 300) skewY(-6.90)" opacity="0.16"/>
+<use href="#flow" transform="translate(0 310) skewY(-7.13)" opacity="0.19"/>
+<use href="#flow" transform="translate(0 320) skewY(-7.36)" opacity="0.24"/>
+<use href="#flow" transform="translate(0 330) skewY(-7.59)" opacity="0.28"/>
+</g><rect width="100%" height="100%" filter="url(#dust)" opacity=".05"/></svg>

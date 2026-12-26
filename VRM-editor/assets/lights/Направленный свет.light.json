@@ -1,0 +1,9 @@
+{
+  "type": "light",
+  "name": "Направленный свет",
+  "lightType": "directional",
+  "position": [0, 2, 1],
+  "rotation": [-35, 25, 0],
+  "color": [1, 1, 1],
+  "intensity": 1
+}

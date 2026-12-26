@@ -1,0 +1,8 @@
+{
+  "standingGestures": [
+    "greet.fbx"
+  ],
+  "seated": "",
+  "fade": 0.15,
+  "standingFade": 0.6
+}

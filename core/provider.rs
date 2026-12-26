@@ -1,0 +1,430 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    #[serde(default)]
+    pub fallback: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub temperature: Option<u8>,
+    #[serde(default)]
+    pub top_p: Option<u8>,
+    pub name: String,
+    pub url: String,
+    pub model: String,
+    pub codex: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Target {
+    pub profile: Profile,
+    pub key: String,
+}
+
+fn command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
+fn execute(mut cmd: Command, input: String, timeout: u64) -> Result<String, String> {
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Не удалось запустить клиент провайдера. Проверьте PATH.")?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let reader = std::thread::spawn(move || {
+        let mut result = String::new();
+        stdout
+            .take(8 * 1024 * 1024)
+            .read_to_string(&mut result)
+            .map(|_| result)
+    });
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|_| "Ошибка процесса")? {
+            if !status.success() {
+                return Err(
+                    "Провайдер недоступен. Проверьте адрес, вход и выбранную модель.".into(),
+                );
+            }
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(timeout) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Превышено время ожидания ответа.".into());
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    writer
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .ok_or("Ошибка отправки")?;
+    reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| "Ошибка чтения ответа".into())
+}
+
+pub fn codex() -> Command {
+    #[cfg(windows)]
+    {
+        static EXE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return command(EXE.get_or_init(|| {
+            if let Some(paths) = std::env::var_os("PATH") {
+                if let Some(path) = std::env::split_paths(&paths)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("codex.exe"))
+                    .find(|p| p.is_file())
+                {
+                    return path.to_string_lossy().into_owned();
+                }
+            }
+            let package = command("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation",
+                ])
+                .output();
+            if let Ok(out) = package {
+                let root = String::from_utf8_lossy(&out.stdout);
+                let path = std::path::Path::new(root.trim()).join(r"app\resources\codex.exe");
+                if path.is_absolute() && path.is_file() {
+                    return path.to_string_lossy().into_owned();
+                }
+            }
+            "codex".into()
+        }));
+    }
+    #[cfg(not(windows))]
+    command("codex")
+}
+
+pub fn check_login() -> Result<(), String> {
+    let out = codex()
+        .args(["login", "status"])
+        .output()
+        .map_err(|_| "Установите Codex CLI и выполните codex login.")?;
+    if out.status.success()
+        && [out.stdout, out.stderr].iter().any(|s| {
+            String::from_utf8_lossy(s)
+                .lines()
+                .any(|line| line.trim() == "Logged in using ChatGPT")
+        })
+    {
+        Ok(())
+    } else {
+        Err("Выполните codex login и выберите вход через ChatGPT.".into())
+    }
+}
+
+#[cfg(test)]
+fn catalog_models(raw: &str) -> Vec<String> {
+    catalog(raw).into_iter().map(|m| m.0).collect()
+}
+type Model = (String, Vec<String>);
+fn catalog(raw: &str) -> Vec<Model> {
+    let Ok(data) = serde_json::from_str::<Value>(raw) else {
+        return vec![];
+    };
+    data["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["visibility"] == "list")
+        .filter_map(|m| {
+            let id = m["slug"].as_str().filter(|s| !s.is_empty())?;
+            let levels = m["supported_reasoning_levels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l["effort"].as_str().map(str::to_owned))
+                .collect();
+            Some((id.to_owned(), levels))
+        })
+        .collect()
+}
+
+pub fn endpoint(url: &str) -> Result<&str, String> {
+    let url = url.trim().trim_end_matches('/');
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or("Укажите URL с https:// или локальный http://")?
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if host.is_empty()
+        || url.contains(['@', '?', '#', '\\', '"'])
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Проверьте URL. Ключ укажите в отдельном поле.".into());
+    }
+    if url.starts_with("http://")
+        && !["localhost", "127.0.0.1", "[::1]"].iter().any(|h| {
+            host == *h
+                || host
+                    .strip_prefix(h)
+                    .and_then(|v| v.strip_prefix(':'))
+                    .is_some_and(|p| p.parse::<u16>().is_ok())
+        })
+    {
+        return Err("Для удалённого сервера нужен HTTPS.".into());
+    }
+    Ok(url)
+}
+
+impl Target {
+    fn http(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let url = endpoint(&self.profile.url)?;
+        let mut cmd = command("curl");
+        cmd.args([
+            "-q",
+            "--silent",
+            "--globoff",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            if body.is_some() { "150" } else { "15" },
+            "--write-out",
+            "\n%{http_code}",
+            "--url",
+            &format!("{url}/{path}"),
+            "--config",
+            "-",
+        ]);
+        let mut config = String::new();
+        if !self.key.is_empty() {
+            if !self.key.bytes().all(|c| c.is_ascii_graphic()) {
+                return Err("Некорректный ключ".into());
+            }
+            config.push_str(&format!(
+                "header = {}\n",
+                json!(format!("Authorization: Bearer {}", self.key))
+            ));
+        }
+        if let Some(body) = body {
+            config.push_str(&format!(
+                "header = \"Content-Type: application/json\"\ndata-raw = {}\n",
+                json!(body.to_string())
+            ));
+        }
+        let output = execute(cmd, config, 155)?;
+        let (data, status) = output.rsplit_once('\n').ok_or("Нет HTTP-статуса")?;
+        if !status.starts_with('2') {
+            return Err(format!(
+                "HTTP {status}. Проверьте адрес, модель и права доступа."
+            ));
+        }
+        serde_json::from_str(data).map_err(|_| "Сервер вернул некорректный JSON".into())
+    }
+
+    pub fn models(&self) -> Result<Vec<String>, String> {
+        Ok(self.model_catalog()?.into_iter().map(|m| m.0).collect())
+    }
+
+    pub fn model_catalog(&self) -> Result<Vec<Model>, String> {
+        if self.profile.codex {
+            check_login()?;
+            let mut cmd = codex();
+            cmd.args(["debug", "models"]);
+            // Older CLI versions may support --model without a catalog command.
+            return Ok(execute(cmd, String::new(), 15)
+                .map(|raw| catalog(&raw))
+                .unwrap_or_default());
+        }
+        let response = self.http("models", None)?;
+        let mut models: Vec<_> = response["data"]
+            .as_array()
+            .ok_or("Нет списка моделей")?
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(String::from))
+            .collect();
+        models.sort();
+        models.dedup();
+        Ok(models.into_iter().map(|id| (id, vec![])).collect())
+    }
+
+    pub fn chat(
+        &self,
+        turns: &[(String, String)],
+        text: &str,
+        files: &[(String, String)],
+        instruction: &str,
+    ) -> Result<(String, Option<u64>), String> {
+        let mut messages = vec![];
+        if !instruction.is_empty() {
+            messages.push(json!({"role":"system","content":instruction}));
+        }
+        for (q, a) in turns.iter().skip(turns.len().saturating_sub(12)) {
+            messages.push(json!({"role":"user","content":q}));
+            messages.push(json!({"role":"assistant","content":a}));
+        }
+        let content = if files.is_empty() {
+            json!(text)
+        } else {
+            let mut parts = vec![json!({"type":"text","text":text})];
+            for (name, url) in files {
+                parts.push(if url.starts_with("data:image/") {
+                    json!({"type":"image_url","image_url":{"url":url}})
+                } else {
+                    json!({"type":"file","file":{"filename":name,"file_data":url}})
+                })
+            }
+            json!(parts)
+        };
+        messages.push(json!({"role":"user","content":content}));
+        let response = if self.profile.codex {
+            return Err("Codex требует отдельной сессии".into());
+        } else {
+            if self.profile.model.trim().is_empty() {
+                return Err("Выберите модель".into());
+            }
+            let mut payload =
+                json!({"model":self.profile.model.trim(),"messages":messages,"stream":false});
+            if !self.profile.effort.is_empty() {
+                payload["reasoning_effort"] = json!(self.profile.effort);
+            }
+            if let Some(t) = self.profile.temperature {
+                payload["temperature"] = json!(t as f64 / 10.0)
+            }
+            if let Some(t) = self.profile.top_p {
+                payload["top_p"] = json!(t as f64 / 100.0)
+            }
+            self.http("chat/completions", Some(payload))?
+        };
+        let answer = response["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if answer.trim().is_empty() {
+            return Err("Модель вернула пустой ответ".into());
+        }
+        Ok((
+            answer.trim().into(),
+            response["usage"]["completion_tokens"].as_u64(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn catalog_retains_levels() {
+        let v = catalog(
+            r#"{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},{"slug":"b","visibility":"list"}]}"#,
+        );
+        assert_eq!(v[0].1, ["high", "xhigh"]);
+        assert!(v[1].1.is_empty());
+    }
+    #[test]
+    fn visible_models_only() {
+        let models = catalog_models(
+            r#"{"models":[{"slug":"demo","visibility":"list"},{"slug":"internal","visibility":"hide"}]}"#,
+        );
+        assert_eq!(models, ["demo"]);
+    }
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+    };
+
+    #[test]
+    fn rejects_insecure_or_embedded_credentials() {
+        for url in [
+            "http://localhost.example.com/v1",
+            "http://127.0.0.1:12@host/v1",
+            "https://host?key=test",
+            "https://host\nheader",
+        ] {
+            assert!(endpoint(url).is_err());
+        }
+    }
+
+    #[test]
+    fn local_api_round_trip() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = Target {
+            profile: Profile {
+                url: format!("http://{}/v1", server.local_addr().unwrap()),
+                model: "demo".into(),
+                ..Default::default()
+            },
+            key: "test-token".into(),
+        };
+        let test_server = std::thread::spawn(move || {
+            for i in 0..2 {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0)
+                }
+                assert!(headers.contains("Authorization: Bearer test-token"));
+                let response = if i == 0 {
+                    assert!(headers.starts_with("GET /v1/models "));
+                    json!({"data":[{"id":"demo"}]})
+                } else {
+                    assert!(headers.starts_with("POST /v1/chat/completions "));
+                    let len = headers
+                        .lines()
+                        .find_map(|s| s.strip_prefix("Content-Length: "))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    let mut data = vec![0; len];
+                    reader.read_exact(&mut data).unwrap();
+                    let req: Value = serde_json::from_slice(&data).unwrap();
+                    assert_eq!(req["model"], "demo");
+                    assert_eq!(
+                        req["messages"][0],
+                        json!({"role":"system","content":"Правило"})
+                    );
+                    assert_eq!(req["messages"][2]["content"], "Привет");
+                    assert_eq!(req["messages"][3]["content"], "Тест \"раз\"\nдва");
+                    json!({"choices":[{"message":{"content":"Готово"}}]})
+                }
+                .to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response.len(),
+                    response
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(target.models().unwrap(), ["demo"]);
+        assert_eq!(
+            target
+                .chat(
+                    &[("Здравствуй".into(), "Привет".into())],
+                    "Тест \"раз\"\nдва",
+                    &[],
+                    "Правило"
+                )
+                .unwrap(),
+            ("Готово".to_string(), None)
+        );
+        test_server.join().unwrap();
+    }
+}

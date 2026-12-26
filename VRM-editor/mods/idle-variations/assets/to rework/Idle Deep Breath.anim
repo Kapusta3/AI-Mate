@@ -1,0 +1,317 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!74 &7400000
+AnimationClip:
+  serializedVersion: 7
+  m_Name: Idle Deep Breath
+  m_SampleRate: 60
+  m_AnimationClipSettings:
+    m_StartTime: 0
+    m_StopTime: 4.7
+  m_FloatCurves:
+  - attribute: RootT.y
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 1.035, inSlope: 0, outSlope: 0}
+      - {time: 1.82, value: 1.047, inSlope: 0, outSlope: 0}
+      - {time: 2.18, value: 1.047, inSlope: 0, outSlope: 0}
+      - {time: 3.69, value: 1.022, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: 1.035, inSlope: 0, outSlope: 0}
+  - attribute: RootQ.x
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.034099, inSlope: 0, outSlope: 0}
+  - attribute: RootQ.y
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.033207, inSlope: 0, outSlope: 0}
+  - attribute: RootQ.z
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.023848, inSlope: 0, outSlope: 0}
+  - attribute: RootQ.w
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.998582, inSlope: 0, outSlope: 0}
+  - attribute: Spine Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.15, inSlope: 0, outSlope: 0}
+      - {time: 1.71, value: -0.01, inSlope: 0, outSlope: 0}
+      - {time: 2.27, value: -0.02, inSlope: 0, outSlope: 0}
+      - {time: 3.57, value: -0.235, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: -0.15, inSlope: 0, outSlope: 0}
+  - attribute: Spine Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.068, inSlope: 0, outSlope: 0}
+  - attribute: Spine Twist Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.005, inSlope: 0, outSlope: 0}
+  - attribute: Chest Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.088, inSlope: 0, outSlope: 0}
+      - {time: 1.75, value: 0.368, inSlope: 0, outSlope: 0}
+      - {time: 2.25, value: 0.348, inSlope: 0, outSlope: 0}
+      - {time: 3.6, value: -0.032, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: 0.088, inSlope: 0, outSlope: 0}
+  - attribute: Chest Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.008, inSlope: 0, outSlope: 0}
+  - attribute: Chest Twist Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.015, inSlope: 0, outSlope: 0}
+  - attribute: Neck Nod Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.05, inSlope: 0, outSlope: 0}
+      - {time: 1.88, value: -0.17, inSlope: 0, outSlope: 0}
+      - {time: 2.25, value: -0.155, inSlope: 0, outSlope: 0}
+      - {time: 3.56, value: -0.01, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: -0.05, inSlope: 0, outSlope: 0}
+  - attribute: Neck Tilt Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.038, inSlope: 0, outSlope: 0}
+  - attribute: Neck Turn Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.005, inSlope: 0, outSlope: 0}
+  - attribute: Head Nod Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.055, inSlope: 0, outSlope: 0}
+      - {time: 1.86, value: 0.095, inSlope: 0, outSlope: 0}
+      - {time: 2.18, value: 0.085, inSlope: 0, outSlope: 0}
+      - {time: 3.6, value: -0.215, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: -0.055, inSlope: 0, outSlope: 0}
+  - attribute: Head Tilt Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.015, inSlope: 0, outSlope: 0}
+  - attribute: Head Turn Left-Right
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.023, inSlope: 0, outSlope: 0}
+  - attribute: Left Arm Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -1.31, inSlope: 0, outSlope: 0}
+      - {time: 1.8, value: -1.21, inSlope: 0, outSlope: 0}
+      - {time: 2.24, value: -1.225, inSlope: 0, outSlope: 0}
+      - {time: 3.68, value: -1.345, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: -1.31, inSlope: 0, outSlope: 0}
+  - attribute: Left Arm Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.011, inSlope: 0, outSlope: 0}
+      - {time: 1.87, value: 0.056, inSlope: 0, outSlope: 0}
+      - {time: 2.23, value: 0.051, inSlope: 0, outSlope: 0}
+      - {time: 3.61, value: -0.024, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: 0.011, inSlope: 0, outSlope: 0}
+  - attribute: Left Arm Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.193, inSlope: 0, outSlope: 0}
+  - attribute: Right Arm Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -1.27, inSlope: 0, outSlope: 0}
+      - {time: 1.72, value: -1.18, inSlope: 0, outSlope: 0}
+      - {time: 2.2, value: -1.19, inSlope: 0, outSlope: 0}
+      - {time: 3.57, value: -1.305, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: -1.27, inSlope: 0, outSlope: 0}
+  - attribute: Right Arm Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.057, inSlope: 0, outSlope: 0}
+      - {time: 1.79, value: 0.109, inSlope: 0, outSlope: 0}
+      - {time: 2.18, value: 0.105, inSlope: 0, outSlope: 0}
+      - {time: 3.57, value: 0.022, inSlope: 0, outSlope: 0}
+      - {time: 4.7, value: 0.057, inSlope: 0, outSlope: 0}
+  - attribute: Right Arm Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.056, inSlope: 0, outSlope: 0}
+  - attribute: Left Forearm Stretch
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.15, inSlope: 0, outSlope: 0}
+  - attribute: Right Forearm Stretch
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.2, inSlope: 0, outSlope: 0}
+  - attribute: Left Hand Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.013, inSlope: 0, outSlope: 0}
+  - attribute: Right Hand Down-Up
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.025, inSlope: 0, outSlope: 0}
+  - attribute: Left Hand In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.065, inSlope: 0, outSlope: 0}
+  - attribute: Right Hand In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.165, inSlope: 0, outSlope: 0}
+  - attribute: Left Upper Leg Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.043, inSlope: 0, outSlope: 0}
+  - attribute: Left Upper Leg In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.173, inSlope: 0, outSlope: 0}
+  - attribute: Left Upper Leg Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.147, inSlope: 0, outSlope: 0}
+  - attribute: Right Upper Leg Front-Back
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.004, inSlope: 0, outSlope: 0}
+  - attribute: Right Upper Leg In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.102, inSlope: 0, outSlope: 0}
+  - attribute: Right Upper Leg Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.047, inSlope: 0, outSlope: 0}
+  - attribute: Left Lower Leg Stretch
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.134, inSlope: 0, outSlope: 0}
+  - attribute: Left Lower Leg Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.07, inSlope: 0, outSlope: 0}
+  - attribute: Right Lower Leg Stretch
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.071, inSlope: 0, outSlope: 0}
+  - attribute: Right Lower Leg Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.086, inSlope: 0, outSlope: 0}
+  - attribute: Left Foot Up-Down
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.598, inSlope: 0, outSlope: 0}
+  - attribute: Left Foot Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.34, inSlope: 0, outSlope: 0}
+  - attribute: Left Toes Up-Down
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.648, inSlope: 0, outSlope: 0}
+  - attribute: Right Foot Up-Down
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.616, inSlope: 0, outSlope: 0}
+  - attribute: Right Foot Twist In-Out
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: 0.09, inSlope: 0, outSlope: 0}
+  - attribute: Right Toes Up-Down
+    classID: 95
+    path: ''
+    curve:
+      m_Curve:
+      - {time: 0, value: -0.648, inSlope: 0, outSlope: 0}

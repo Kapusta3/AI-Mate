@@ -1,0 +1,640 @@
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpStream,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub id: String,
+    name: String,
+    file: String,
+    visible: bool,
+}
+impl std::fmt::Display for Actor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} · {}", self.name, self.id)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scene {
+    pub actors: Vec<Actor>,
+    pub name: String,
+    pub editor_open: bool,
+    pub session: (u32, u16),
+    pub diagnostics: Vec<String>,
+    pub models: Vec<String>,
+    pub file: String,
+    pub id: String,
+    pub visible: bool,
+    revision: u64,
+}
+#[derive(Debug, Clone)]
+pub enum Command {
+    Refresh,
+    Launch,
+    Editor,
+    OverlayMenu,
+    Choose(String),
+    Disable,
+    Rename(String),
+    Toggle,
+    Smile,
+}
+pub fn root() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("AI_MATE_PROJECT").map(PathBuf::from) {
+        if p.join("scene.json").is_file() {
+            return Ok(p);
+        }
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    find_project(&exe)
+        .ok_or("Редактор не найден. Проверьте VRM-editor/scene.json или AI_MATE_PROJECT".into())
+}
+
+fn find_project(exe: &std::path::Path) -> Option<PathBuf> {
+    ["VRM-editor", "ai-mate"]
+        .into_iter()
+        .flat_map(|name| exe.ancestors().skip(1).map(move |p| p.join(name)))
+        .find(|p| p.join("scene.json").is_file())
+}
+fn session() -> Result<Value, String> {
+    let bytes =
+        std::fs::read(root()?.join(".ai-mate-session.json")).map_err(|_| "Оверлей выключен")?;
+    serde_json::from_slice(&bytes).map_err(|_| "Ошибка сессии".into())
+}
+fn call(method: &str, params: Value) -> Result<Value, String> {
+    request(&session()?, method, params)
+}
+fn request(session: &Value, method: &str, params: Value) -> Result<Value, String> {
+    request_with_timeout(session, method, params, Duration::from_secs(3))
+}
+fn request_with_timeout(
+    session: &Value,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let port = session["port"]
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+        .ok_or("Нет порта")?;
+    let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout)
+        .map_err(|_| "Движок недоступен")?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    writeln!(
+        stream,
+        "{}",
+        json!({"v":1,"token":session["token"],"method":method,"params":params})
+    )
+    .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|_| "Движок не ответил")?;
+    let mut response: Value = serde_json::from_str(&line).map_err(|_| "Нет ответа от движка")?;
+    if !response["error"].is_null() {
+        return Err(format!("Ошибка сцены · {}", response["error"]));
+    }
+    Ok(response["result"].take())
+}
+fn identity(s: &Value) -> Result<(u32, u16), String> {
+    Ok((
+        s["pid"].as_u64().ok_or("Нет PID")? as u32,
+        s["port"].as_u64().ok_or("Нет порта")? as u16,
+    ))
+}
+#[cfg(windows)]
+fn editor_open(pid: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    // The overlay API exposes its PID but not the editor viewport state.
+    unsafe {
+        let mut hwnd = std::ptr::null_mut();
+        loop {
+            hwnd = FindWindowExW(
+                std::ptr::null_mut(),
+                hwnd,
+                std::ptr::null(),
+                windows_sys::w!("AI Mate · Редактор сцены"),
+            );
+            if hwnd.is_null() {
+                return false;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            if owner == pid && IsWindowVisible(hwnd) != 0 {
+                return true;
+            }
+        }
+    }
+}
+#[cfg(not(windows))]
+fn editor_open(_: u32) -> bool {
+    false
+}
+
+// The engine holds this lock before creating its API session and loading VRM assets.
+fn engine_running(project: &std::path::Path) -> Result<bool, String> {
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(project.join(".ai-mate.lock"))
+        .map_err(|e| e.to_string())?;
+    match lock.try_lock() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn ensure_running(editor: bool) -> Result<(), String> {
+    let project = root()?.canonicalize().map_err(|e| e.to_string())?;
+    let mut child = if engine_running(&project)? {
+        None
+    } else {
+        let exe = ["target/release/ai-mate.exe", "ai-mate.exe"]
+            .into_iter()
+            .map(|p| project.join(p))
+            .find(|p| p.is_file())
+            .ok_or("Сборка движка не найдена")?;
+        Some(
+            std::process::Command::new(exe)
+                .current_dir(&project)
+                .arg("--project")
+                .arg(&project)
+                .spawn()
+                .map_err(|e| e.to_string())?,
+        )
+    };
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(process) = child.as_mut() {
+            if let Some(status) = process.try_wait().map_err(|e| e.to_string())? {
+                return Err(format!("Оверлей завершился при запуске ({status})"));
+            }
+        }
+        if let Ok(s) = session() {
+            // A previous crash may have left a stale session file.
+            if child.as_ref().is_none_or(|p| s["pid"] == p.id())
+                && request_with_timeout(&s, "info", json!({}), Duration::from_millis(500)).is_ok()
+            {
+                if editor {
+                    request(&s, "editor.open", json!({}))?;
+                }
+                return Ok(());
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("Оверлей пока не ответил. Продолжаю подключение в фоне".into());
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+fn read() -> Result<Scene, String> {
+    poll(None, true)
+}
+
+#[cfg(windows)]
+pub fn close_overlay() -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let Ok(project) = root() else { return Ok(()) };
+    if !engine_running(&project)? {
+        return Ok(());
+    }
+    let s = session()?;
+    let (pid, _) = identity(&s)?;
+    request(&s, "info", json!({}))?;
+    // Close only the authenticated project's overlay, including a hidden one.
+    unsafe {
+        let mut hwnd = std::ptr::null_mut();
+        loop {
+            hwnd = FindWindowExW(
+                std::ptr::null_mut(),
+                hwnd,
+                std::ptr::null(),
+                windows_sys::w!("AI Mate"),
+            );
+            if hwnd.is_null() {
+                return Err("Не найдено окно оверлея".into());
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            if owner == pid && owner != std::process::id() {
+                if PostMessageW(hwnd, WM_CLOSE, 0, 0) == 0 {
+                    return Err("Оверлей не принял команду закрытия".into());
+                }
+                break;
+            }
+        }
+    }
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(100));
+        if !engine_running(&project)? {
+            return Ok(());
+        }
+    }
+    Err("Оверлей не завершил работу".into())
+}
+fn diagnostics(info: &Value) -> Vec<String> {
+    let mut messages = Vec::new();
+    for (field, label) in [
+        ("errors", "Сцена"),
+        ("pluginErrors", "Мод"),
+        ("shaderError", "Шейдер"),
+    ] {
+        let value = &info[field];
+        let entries = value
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(value));
+        for text in entries
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let message = format!("{label} · {text}");
+            if !messages.contains(&message) {
+                messages.push(message);
+            }
+        }
+    }
+    messages
+}
+
+#[test]
+fn editor_diagnostics_include_each_problem_once() {
+    let info = json!({"errors":["a", "a"], "pluginErrors":["b"], "shaderError":"c"});
+    assert_eq!(diagnostics(&info), ["Сцена · a", "Мод · b", "Шейдер · c"]);
+    assert!(diagnostics(&json!({"errors":[], "shaderError":null})).is_empty());
+}
+
+pub fn poll(cached: Option<&Scene>, refresh_assets: bool) -> Result<Scene, String> {
+    let s = session()?;
+    let owner = identity(&s)?;
+    let open = editor_open(owner.0);
+    let info = request(&s, "info", json!({}))?;
+    let revision = info["revision"].as_u64().ok_or("Нет ревизии")?;
+    if let Some(old) =
+        cached.filter(|c| !refresh_assets && c.session == owner && c.revision == revision)
+    {
+        let mut updated = old.clone();
+        updated.editor_open = open;
+        updated.diagnostics = diagnostics(&info);
+        return Ok(updated);
+    }
+    let scene = request(&s, "scene.get", json!({}))?;
+    let models: Vec<String> = serde_json::from_value(request(&s, "assets.list", json!({}))?)
+        .map_err(|_| "Не удалось получить библиотеку")?;
+    let mut result = from_snapshot(&scene, models, revision, owner, open)?;
+    result.diagnostics = diagnostics(&info);
+    Ok(result)
+}
+pub(crate) fn from_snapshot(
+    scene: &Value,
+    mut models: Vec<String>,
+    revision: u64,
+    session: (u32, u16),
+    editor_open: bool,
+) -> Result<Scene, String> {
+    let actors = scene["objects"]
+        .as_array()
+        .ok_or("Нет списка объектов")?
+        .iter()
+        .filter_map(|obj| {
+            let file = obj["file"].as_str()?;
+            if obj["type"] != "model" || !file.to_lowercase().ends_with(".vrm") {
+                return None;
+            }
+            Some(Actor {
+                id: obj["id"].as_str()?.into(),
+                file: file.into(),
+                name: obj["name"].as_str().unwrap_or(file).into(),
+                visible: obj["visible"] != false,
+            })
+        })
+        .collect();
+    models.retain(|p| p.to_lowercase().ends_with(".vrm"));
+    models.sort();
+    let mut result = Scene {
+        actors,
+        models,
+        revision,
+        session,
+        editor_open,
+        ..Scene::default()
+    };
+    result.select("");
+    Ok(result)
+}
+
+impl Scene {
+    pub fn all_hidden(&self) -> bool {
+        !self.actors.is_empty() && self.actors.iter().all(|actor| !actor.visible)
+    }
+
+    pub fn select(&mut self, id: &str) {
+        if let Some(a) = self
+            .actors
+            .iter()
+            .find(|a| a.id == id)
+            .or_else(|| self.actors.iter().find(|a| a.visible))
+            .or_else(|| self.actors.first())
+        {
+            self.id = a.id.clone();
+            self.name = a.name.clone();
+            self.file = a.file.clone();
+            self.visible = a.visible;
+        }
+    }
+    fn model_operation(&self, file: &str) -> Result<Value, String> {
+        if !self.models.iter().any(|entry| entry == file) {
+            return Err("Нет такой модели".into());
+        }
+        let name = std::path::Path::new(file)
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .ok_or("Нет имени VRM")?;
+        let slot = self
+            .actors
+            .iter()
+            .find(|a| a.file == file)
+            .or_else(|| self.actors.iter().find(|a| a.id == self.id))
+            .or_else(|| self.actors.first());
+        let Some(slot) = slot else {
+            return Ok(
+                json!({"op":"add","object":{"type":"model","file":file,"name":name,"visible":true}}),
+            );
+        };
+        let mut operations = self.hide_except(&slot.id);
+        operations.push(
+            json!({"op":"update","id":slot.id,"patch":{"file":file,"name":name,"visible":true}}),
+        );
+        Ok(json!({"op":"batch","operations":operations}))
+    }
+    fn hide_except(&self, keep: &str) -> Vec<Value> {
+        self.actors
+            .iter()
+            .filter(|a| a.visible && a.id != keep)
+            .map(|a| json!({"op":"update","id":a.id,"patch":{"visible":false}}))
+            .collect()
+    }
+
+    pub fn run(&self, cmd: Command) -> Result<Scene, String> {
+        match cmd {
+            Command::Refresh => (),
+            Command::Launch => ensure_running(false)?,
+            Command::Editor => ensure_running(true)?,
+            Command::OverlayMenu => {
+                ensure_running(false)?;
+                call("tray.open", json!({}))?;
+            }
+            Command::Smile => {
+                for weight in [0.7, 0.0] {
+                    call(
+                        "expression.set",
+                        json!({"id":self.id,"name":"happy","weight":weight}),
+                    )?;
+                    if weight > 0.0 {
+                        std::thread::sleep(Duration::from_millis(900))
+                    }
+                }
+            }
+            Command::Disable | Command::Choose(..) | Command::Rename(_) | Command::Toggle => {
+                let update = |patch: Value| json!({"op":"update","id":self.id,"patch":patch});
+                let operation = match cmd {
+                    Command::Disable => json!({"op":"batch","operations":self.hide_except("")}),
+                    Command::Choose(file) => self.model_operation(&file)?,
+                    Command::Rename(name) => update(json!({"name":name})),
+                    Command::Toggle => update(json!({"visible":!self.visible})),
+                    _ => return Err("Нет такой модели".into()),
+                };
+                let current = session()?;
+                if identity(&current)? != self.session {
+                    return Err("Движок перезапущен. Обновите сцену.".into());
+                }
+                request(
+                    &current,
+                    "scene.edit",
+                    json!({"revision":self.revision,"operation":operation}),
+                )?;
+            }
+        }
+        read()
+    }
+    pub fn select_file(&mut self, file: &str) {
+        if let Some(a) = self.actors.iter().find(|a| a.file == file) {
+            self.select(&a.id.clone())
+        }
+    }
+}
+#[test]
+fn choose_adds_missing_vrm_and_reuses_existing_actor() {
+    let file = "models/Мира v2.1.VRM";
+    let mut scene = Scene {
+        models: vec![file.into()],
+        ..Scene::default()
+    };
+    assert_eq!(
+        scene.model_operation(file).unwrap(),
+        json!({"op":"add","object":{"type":"model","file":file,"name":"Мира v2.1","visible":true}})
+    );
+    assert!(scene.model_operation("missing.vrm").is_err());
+    scene.actors.push(Actor {
+        id: "avatar".into(),
+        name: "Old".into(),
+        file: file.into(),
+        visible: false,
+    });
+    assert_eq!(
+        scene.model_operation(file).unwrap(),
+        json!({"op":"batch","operations":[{"op":"update","id":"avatar","patch":{"file":file,"name":"Мира v2.1","visible":true}}]})
+    );
+    scene.actors[0].visible = true;
+    scene.actors.push(Actor {
+        id: "extra".into(),
+        name: "Second".into(),
+        file: "models/b.vrm".into(),
+        visible: true,
+    });
+    scene.models.push("models/c.vrm".into());
+    let op = scene.model_operation("models/c.vrm").unwrap();
+    assert_eq!(op["operations"][0]["patch"]["visible"], false);
+    assert_eq!(op["operations"][1]["id"], "avatar");
+    assert_eq!(op["operations"][1]["patch"]["file"], "models/c.vrm");
+    assert_eq!(scene.hide_except("").len(), 2);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "opens the local editor and requires the overlay to be stopped"]
+fn live_editor_from_client() -> Result<(), String> {
+    let project = root()?;
+    if engine_running(&project)? {
+        return Err("Оверлей уже запущен".into());
+    }
+    let scene = Scene::default().run(Command::Editor)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !editor_open(scene.session.0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let opened = editor_open(scene.session.0);
+    if identity(&session()?)? == scene.session {
+        close_overlay()?;
+    }
+    assert!(opened, "Не появилось окно редактора сцены");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a running AI Mate overlay"]
+fn live_scene() {
+    assert!(engine_running(&root().unwrap()).unwrap());
+    ensure_running(false).unwrap();
+    let s = read().unwrap();
+    println!("{} · {} VRM", s.file, s.models.len());
+    assert!(s.actors.is_empty() || s.models.contains(&s.file));
+    let updated = poll(Some(&s), false).unwrap();
+    assert_eq!(updated.session, s.session);
+}
+
+#[test]
+fn detects_overlay_before_session_is_ready() {
+    let dir = std::env::temp_dir().join(format!("ai-mate-lock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!engine_running(&dir).unwrap());
+    let path = dir.join(".ai-mate.lock");
+    let handle = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    handle.try_lock().unwrap();
+    assert!(engine_running(&dir).unwrap());
+    drop(handle);
+    assert!(!engine_running(&dir).unwrap());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(windows)]
+pub fn bubble(answer: &str) {
+    use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+    let short = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut caption = short.chars().take(118).collect::<String>();
+    if caption.len() < short.len() {
+        caption.push('…')
+    }
+    let mut caption: Vec<u16> = caption.encode_utf16().chain([0]).collect();
+    static CURRENT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let seq=CURRENT.fetch_add(1,Relaxed)+1;
+    unsafe extern "system" fn paint(h:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
+        if msg==WM_ERASEBKGND{return 1}
+        if msg!=WM_PAINT{return DefWindowProcW(h,msg,w,l)}
+        let mut ps:PAINTSTRUCT=std::mem::zeroed();
+        let dc=BeginPaint(h,&mut ps);
+        let mut r:RECT=std::mem::zeroed();
+        GetClientRect(h,&mut r);
+        let brush=CreateSolidBrush(0x00312a27);
+        FillRect(dc,&r,brush);
+        DeleteObject(brush);
+        SetBkMode(dc,TRANSPARENT as i32);
+        SetTextColor(dc,0x00fffafb);
+        let old=SelectObject(dc,GetWindowLongPtrW(h,GWLP_USERDATA) as _);
+        let mut buf=[0u16;256];
+        let n=GetWindowTextW(h,buf.as_mut_ptr(),256);
+        r.left+=16;r.right-=16;r.top+=11;r.bottom-=8;
+        DrawTextW(dc,buf.as_mut_ptr(),n,&mut r,DT_CENTER|DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
+        SelectObject(dc,old);
+        EndPaint(h,&ps);
+        0
+    }
+    std::thread::spawn(move || {
+        let Some(pid) = root()
+            .ok()
+            .and_then(|p| std::fs::read(p.join(".ai-mate-session.json")).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|s| s["pid"].as_u64())
+        else {
+            return;
+        };
+        // Only anchor to the visible window owned by the overlay process.
+        unsafe {
+            let mut handle = std::ptr::null_mut();
+            loop {
+                handle = FindWindowExW(
+                    std::ptr::null_mut(),
+                    handle,
+                    std::ptr::null(),
+                    windows_sys::w!("AI Mate"),
+                );
+                if handle.is_null() {
+                    return;
+                }
+                let mut owner = 0;
+                GetWindowThreadProcessId(handle, &mut owner);
+                if u64::from(owner) == pid && IsWindowVisible(handle) != 0 {
+                    break;
+                }
+            }
+            let mut area: MONITORINFO = std::mem::zeroed();
+            area.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(
+                MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST),
+                &mut area,
+            ) == 0
+            {
+                return;
+            }
+            let work = area.rcWork;
+            let mut rect: RECT = std::mem::zeroed();
+            if GetWindowRect(handle, &mut rect) == 0 {
+                return;
+            }
+            let font=CreateFontW(-17,0,0,0,500,0,0,0,1,0,0,4,0,windows_sys::w!("Segoe UI"));
+            let dc=GetDC(handle);
+            let old=SelectObject(dc,font);
+            let mut size=RECT{left:0,top:0,right:284,bottom:0};
+            DrawTextW(dc,caption.as_mut_ptr(),-1,&mut size,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
+            SelectObject(dc,old);ReleaseDC(handle,dc);
+            let width=(size.right+36).clamp(94,328);
+            let height=size.bottom+22;
+            let position=|r:RECT|{
+                let x=((r.left+r.right-width)/2).min(work.right-width).max(work.left);
+                let y=(r.top+(r.bottom-r.top)/9-height-8).min(work.bottom-height).max(work.top);
+                (x,y)
+            };
+            let (x,y)=position(rect);
+            let win=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_TRANSPARENT,
+                windows_sys::w!("STATIC"),caption.as_ptr(),WS_POPUP,x,y,width,height,
+                std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null());
+            if win.is_null(){DeleteObject(font);return}
+            SetWindowLongPtrW(win,GWLP_USERDATA,font as isize);
+            let proc=SetWindowLongPtrW(win,GWLP_WNDPROC,paint as *const () as isize);
+            SetWindowRgn(win,CreateRoundRectRgn(0,0,width+1,height+1,32,32),1);
+            SetLayeredWindowAttributes(win,0,0,LWA_ALPHA);
+            ShowWindow(win,SW_SHOWNOACTIVATE);
+            let start = std::time::Instant::now();
+            let mut msg: MSG = std::mem::zeroed();
+            while seq==CURRENT.load(Relaxed) && start.elapsed()<Duration::from_secs(6) && IsWindowVisible(handle)!=0 {
+                let ms=start.elapsed().as_millis() as u32;
+                let alpha=(ms*2).min(6000u32.saturating_sub(ms)).min(237);
+                SetLayeredWindowAttributes(win,0,alpha as u8,LWA_ALPHA);
+                if GetWindowRect(handle,&mut rect)!=0{
+                    let (x,y)=position(rect);
+                    SetWindowPos(win,std::ptr::null_mut(),x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
+                }
+                while PeekMessageW(&mut msg, win, 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            SetWindowLongPtrW(win,GWLP_WNDPROC,proc);
+            DestroyWindow(win);
+            DeleteObject(font);
+        }
+    });
+}
