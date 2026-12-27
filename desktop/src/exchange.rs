@@ -4,11 +4,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 
 static PROCESS: Mutex<Option<Child>> = Mutex::new(None);
-static PARTIAL: Mutex<String> = Mutex::new(String::new());
-#[tauri::command]
-pub fn progress() -> String {
-    PARTIAL.lock().unwrap().clone()
-}
 #[tauri::command]
 pub fn stop() {
     if let Some(c) = PROCESS.lock().unwrap().as_mut() {
@@ -17,7 +12,7 @@ pub fn stop() {
 }
 type Pipes=(std::process::ChildStdin,BufReader<std::process::ChildStdout>);
 static PIPES:Mutex<Option<Pipes>>=Mutex::new(None);
-fn request(req:Request)->Result<(String,Option<u64>)>{
+fn request(req:Request, mut emit: impl FnMut(String))->Result<(String,Option<u64>)>{
     let mut pipes=PIPES.lock().map_err(err)?;
     {
         let mut guard=PROCESS.lock().map_err(err)?;
@@ -31,7 +26,6 @@ fn request(req:Request)->Result<(String,Option<u64>)>{
             *guard=Some(c);
         }
     }
-    PARTIAL.lock().map_err(err)?.clear();
     let result=(||{
         let (input,output)=pipes.as_mut().unwrap();
         let mut bytes=serde_json::to_vec(&req).map_err(err)?;
@@ -40,7 +34,7 @@ fn request(req:Request)->Result<(String,Option<u64>)>{
         for line in output.lines(){
             match serde_json::from_str(&line.map_err(err)?).map_err(err)?{
                 Reply::Ready if matches!(req,Request::Prepare{..})=>return Ok((String::new(),None)),
-                Reply::Delta{text}=>PARTIAL.lock().map_err(err)?.push_str(&text),
+                Reply::Delta{text}=>emit(text),
                 Reply::Answer{answer,tokens,..}=>return Ok((answer,tokens)),
                 Reply::Error{message}=>return Err(message),
                 _=>return Err("Неверный ответ ядра".into())
@@ -52,20 +46,19 @@ fn request(req:Request)->Result<(String,Option<u64>)>{
         pipes.take();
         if let Some(mut c)=PROCESS.lock().map_err(err)?.take(){let _=c.kill();let _=c.wait();}
     }
-    PARTIAL.lock().map_err(err)?.clear();
     result
 }
 static BUSY:Mutex<()>=Mutex::new(());
-pub fn ask(req:Request)->Result<(String,Option<u64>)>{
+pub fn ask(req:Request, deltas:tauri::ipc::Channel<String>)->Result<(String,Option<u64>)>{
     let _busy=BUSY.try_lock().map_err(|_|"Уже выполняется запрос")?;
-    request(req)
+    request(req, |text| { let _ = deltas.send(text); })
 }
 pub fn prepare(target:Target){
     if target.profile.codex{
         std::thread::spawn(move||{
             if let Ok(db)=Store::open(){
                 if let Ok(instruction)=super::instruction(&db){
-                    let _=request(Request::Prepare{target,instruction});
+                    let _=request(Request::Prepare{target,instruction}, |_| {});
                 }
             }
         });

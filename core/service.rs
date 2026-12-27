@@ -76,6 +76,13 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     previous = Some(target.profile.clone());
                 }
                 let text = text.trim().to_owned();
+                let mut emit = |delta: &str| {
+                    if streaming {
+                        let _ = serde_json::to_writer(&mut output, &Reply::Delta { text: delta.into() });
+                        let _ = writeln!(output);
+                        let _ = output.flush();
+                    }
+                };
                 let result = if target.profile.codex {
                     (|| {
                         let mut prompt = format!("{memory}{text}");
@@ -95,19 +102,13 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         session
                             .as_mut()
                             .unwrap()
-                            .ask(&prompt, &attachments, |delta| {
-                                if streaming {
-                                    let _ = serde_json::to_writer(
-                                        &mut output,
-                                        &Reply::Delta { text: delta.into() },
-                                    );
-                                    let _ = writeln!(output);
-                                    let _ = output.flush();
-                                }
-                            })
+                            .ask(&prompt, &attachments, emit)
                     })()
                 } else {
-                    target.chat(&turns, &format!("{memory}{text}"), &attachments, &last_instruction)
+                    target.complete(
+                        &turns, &format!("{memory}{text}"), &attachments, &last_instruction,
+                        streaming.then_some(&mut emit),
+                    )
                 };
                 // Rebuild Codex from the original history after injecting private data.
                 if !memory.is_empty() { session = None; }

@@ -1,5 +1,16 @@
 window.mateGet=key=>localStorage.getItem(key)||"";
 window.mateSet=(key,value)=>localStorage.setItem(key,value);
+window.sendChat=async(input,onDelta)=>{
+  const {Channel,invoke}=window.__TAURI__.core;
+  const deltas=new Channel();
+  deltas.onmessage=onDelta;
+  try {
+    return await invoke("send_message",{input,deltas});
+  } finally {
+    // A queued packet can arrive after the Wasm callback is released.
+    deltas.onmessage=()=>{};
+  }
+};
 window.clockText=()=>{const d=new Date();return [d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,"0")).join(":")};
 window.firstDay=()=>{
   if(localStorage.week)return Number(localStorage.week);
@@ -88,13 +99,6 @@ const mount = new MutationObserver(() => {
   new MutationObserver(switchSection).observe(settings.querySelector("h2"),{childList:true,subtree:true,characterData:true});
   new MutationObserver(switchSection).observe(settings,{attributes:true,attributeFilter:["hidden"]});
   highlight();
-  // Keep the save action reachable on long settings pages.
-  const save=byId("save-preferences");
-  settings.addEventListener("input",e=>{
-    if(e.target.closest(".general,#personality,#abilities,#memory,#animation,#onscreen,#extra,#font"))
-      save.classList.add("pending");
-  });
-  save.addEventListener("click",()=>save.classList.remove("pending"));
   const photo = byId("wall-photo");
   const file = byId("wall-file");
 
@@ -116,7 +120,13 @@ const mount = new MutationObserver(() => {
     }
   });
   document.addEventListener("keydown",e=>{
-    if(e.key!=="Escape")return;
+    if(e.key!=="Escape" || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]"))return;
+    const widget=document.querySelector(".desktop:not([hidden]) > .shade");
+    if(widget){
+      e.preventDefault();
+      widget.click();
+      return;
+    }
     document.querySelectorAll("details[open]").forEach(m=>m.open=false);
     document.querySelector(".screen:not([hidden]) .catalog.expanded>button,.chat:not([hidden]) .drawer.expanded .row button")?.click();
   });
@@ -301,14 +311,16 @@ function setupDesktopWidgets() {
   window.openDesktopWidget = index => document.querySelector('[data-open-widget="'+index+'"]').click();
   const pins = new Map();
   window.unpinDesktopWidget = index => pins.get(index)?.(false);
-  for (const button of document.querySelectorAll("[data-pin]")) {
+  function attach(button) {
     const index = Number(button.dataset.pin);
+    if(pins.has(index))return;
     const key = "desktopPin"+index;
     const tile = document.querySelector('.tile[data-widget="'+index+'"]');
+    if(!tile)return;
     let channel, pending = false, previous;
     const send = () => {
       const content = tile.innerHTML;
-      if (content === previous) return;
+      if (!channel || content === previous) return;
       previous = content;
       channel.postMessage({content,css:document.querySelector('link[rel="stylesheet"]').href});
     };
@@ -344,11 +356,18 @@ function setupDesktopWidgets() {
     button.setAttribute("aria-pressed","false");
     button.addEventListener("click",()=>change(button.getAttribute("aria-pressed") !== "true"));
   }
-  (async()=>{
-    for (const [index,change] of pins) {
-      if (localStorage["desktopPin"+index] === "1") await change(true,true);
+  let queue=Promise.resolve();
+  function sync(){
+    for(const button of document.querySelectorAll("[data-pin]")){
+      const index=Number(button.dataset.pin);
+      if(pins.has(index)) continue;
+      attach(button);
+      if(pins.has(index) && localStorage["desktopPin"+index]==="1")
+        queue=queue.then(()=>pins.get(index)(true,true));
     }
-  })();
+  }
+  new MutationObserver(sync).observe(document.querySelector(".pin-list"),{childList:true});
+  sync();
 }
 
 window.mateDialog = (title, initial, mode) => new Promise(resolve => {

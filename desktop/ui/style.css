@@ -513,7 +513,7 @@ header:after{bottom:42%;backdrop-filter:blur(14px);background:#12141a28}
 .clock-card b{font-size:clamp(28px,17.4cqw,58px);letter-spacing:-1.7px;line-height:1.02}
 .clock-card>div strong{justify-content:center;font-size:clamp(12px,5.3cqw,17px)}
 .clock-card small{font-weight:500;font-size:clamp(11px,4.5cqw,14px)}
-.tile[data-widget="4"]{background:radial-gradient(circle at 68% 12%,#ffffff66 .6px,transparent 1.4px),radial-gradient(circle at 92% 63%,#ffffff88 1px,transparent 2px),radial-gradient(circle at 45% 47%,#fff9 .7px,transparent 1.5px),linear-gradient(165deg,#51555da6,#222329cb)}
+
 .tile[data-widget="4"]>strong{gap:4px;margin-bottom:4px}
 .tile[data-widget="4"]>strong i{font-size:0;width:12px;height:12px;border:1.5px solid currentColor;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:grid;place-items:center}
 .tile[data-widget="4"]>strong i:after{content:"";width:3px;height:3px;border:1px solid currentColor;border-radius:50%}
@@ -532,7 +532,7 @@ header:after{bottom:42%;backdrop-filter:blur(14px);background:#12141a28}
 .player .transport{gap:6px}
 .player .song .queue{width:24px;padding:3px}
 .player .song .queue svg{width:17px;margin:0}
-.tile[data-widget="4"]:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 102% 88%,transparent 0 17px,#ffffff0d 18px 22px,transparent 23px),radial-gradient(circle at 7% 42%,transparent 0 26px,#ffffff0b 27px 31px,transparent 32px)}
+
 .settings .content>.row:last-child{margin-bottom:20px}
 .general .card>label:not(.radio){min-height:75px}
 .tile .weather em,.tile .computer em{font-family:"Gabriola","Segoe Print",cursive;font-size-adjust:.51}
@@ -547,7 +547,8 @@ header:after{bottom:42%;backdrop-filter:blur(14px);background:#12141a28}
 .week button{display:grid;font-size:14px}
 @container(max-width:250px){.computer em{font-size:13px;line-height:1.12}.computer .meters{gap:2px}.player .song button{width:20px}.tile .clock-card{padding:0 2cqw}}
 
-#save-preferences.pending{position:fixed;right:30px;bottom:47px;z-index:6;box-shadow:0 5px 25px #0005}
+#save-preferences{position:fixed;right:30px;bottom:47px;z-index:6;box-shadow:0 5px 25px #0005}
+body:has(.settings:not([hidden]) .row:not([hidden]) > #save-preferences) #notifications{bottom:100px}
 .player .art i{font:600 45px "Segoe UI Symbol"}
 
 footer>.glass{background:#24252c9e;border-color:#ffffff32;padding:2px;gap:2px}
@@ -671,17 +672,80 @@ body.windows-widget{display:block;user-select:none;--line:#ffffff33}
 @container(max-width:225px){.mail-account .write-mail,.mail-account .mail-logo{display:none}.mail-account strong{font-size:12px}}
 .windows-widget .mail-account .write-mail{display:none}
 
-/* Market history */
-mate-market{display:flex;flex-direction:column;gap:12px;flex:1;min-height:250px;--trend:#7fe5c2;--muted:#c8cad5;font-variant-numeric:tabular-nums}
-mate-market.falling{--trend:#ff9c9b}
-.market-top,.market-range,.market-actions,.dates,.periods{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.market-top{flex-wrap:wrap}
-.spot{font-size:clamp(24px,3vw,34px);font-weight:650;letter-spacing:-1px}
+/* Widget surfaces */
+.tile,.desktop .dialog,.windows-widget{font-family:"Segoe UI Variable","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.tile>strong,.modal-head h3{font-weight:650;letter-spacing:-.3px}
+.tile>strong i,.modal-head i{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border-radius:12px;background:#ffffff16;color:#e3e5ee;font-size:16px}
+.tile .paper,.tile em,.tile .computer em,.tile .weather em,.dialog[data-kind="0"] .sheet-empty,.tile .alarm-preview{font:450 clamp(13px,5.6cqw,16px)/1.4 "Segoe UI Variable","Segoe UI",sans-serif;letter-spacing:0;font-size-adjust:none;color:#ffffffbf}
+.tile .paper{transform:none}
+.tile .weather em{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mail-logo,.mail-logo.blue{background:#ffffff16;box-shadow:none;color:#4a4b56}
+.tile:has(mate-quote){gap:4px;padding:clamp(10px,1.35vw,16px)}
+.tile:has(mate-quote)>strong{gap:6px;font-size:clamp(12px,11.3cqw,16px)}
+.money{white-space:nowrap}
+.money small{padding:4px 10px;color:#52dc9a;font-size:13px;margin-top:6px}
+.money small.down{color:#ff9797}
+.money div{letter-spacing:-.04em}
+@container(max-width:150px){
+ .tile:has(mate-quote)>strong i{width:24px;height:24px;font-size:14px;border-radius:9px}
+ .tile:has(mate-quote)>strong small:last-child{display:none}
+}
+@container(max-width:112px){.tile:has(mate-quote)>strong i{display:none}.money small{margin-top:3px;padding:2px 6px}}
+@media(max-width:930px){.tile:has(mate-quote){gap:2px;padding:8px}}
+
+/* Weather */
+.location .place{width:min(360px,60vw);padding:10px;background:#373943f7;border:1px solid #ffffff25}
+city-picker{display:block;font-size:14px}
+city-picker section{max-height:min(260px,40vh);overflow:auto;padding:5px}
+.location city-picker button{display:grid;text-align:left;width:100%;justify-content:start;gap:2px;border-radius:10px;color:white}
+city-picker small{font-size:12px;color:var(--muted)}
+.tile[data-widget="4"],.current{position:relative;isolation:isolate}
+.weather-sky{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:-1;container-type:size;border-radius:inherit}
+.weather-sky svg{position:absolute;right:-12%;top:9%;width:47%;height:auto;fill:none;stroke:#ffffff17;stroke-width:4;stroke-linejoin:round;animation:drift 18s ease-in-out infinite alternate}
+.weather-sky svg+svg{top:36%;right:48%;width:39%;animation-delay:-10s}
+.tile .weather-sky svg+svg,.weather-sky:is([data-sky=night],[data-sky=sun],[data-sky=none],[data-sky=fog]) svg{display:none}
+.weather-sky u{position:absolute;top:-16px;width:1px;height:13px;background:linear-gradient(transparent,#d9eaff);opacity:var(--alpha);animation:rainfall calc(1.05s * var(--speed)) linear var(--delay) infinite}
+.weather-sky[data-sky=snow] u,.weather-sky[data-sky=night] u{width:4px;height:4px;border-radius:50%;background:white;box-shadow:0 0 4px #fffa;animation-name:snowfall;animation-duration:calc(6s * var(--speed))}
+.weather-sky[data-sky=night] u{width:2px;height:2px;animation-name:stars;top:calc(100% * (var(--speed) - .6))}
+.weather-sky[data-sky=storm]{animation:lightning 9s linear infinite}
+.weather-sky[data-sky=sun]{background:radial-gradient(circle at 88% 20%,#ffedb641,transparent 58%);animation:shine 5s ease-in-out infinite alternate}
+.weather-sky[data-sky=fog]{background:repeating-linear-gradient(175deg,transparent 0,#e3f0ff28 22px,transparent 45px);animation:mist 9s ease-in-out infinite alternate}
+@keyframes rainfall{to{transform:translate(-23cqh,calc(100cqh + 28px)) rotate(13deg)}from{transform:rotate(13deg)}}
+@keyframes snowfall{45%{transform:translate(16px,48cqh)}to{transform:translate(-8px,calc(100cqh + 24px))}}
+@keyframes drift{to{transform:translateX(-55%)}}
+@keyframes stars{50%{opacity:.08}}
+@keyframes lightning{0%,62%,66%,71%,100%{background:#acbeff00}64%,68%{background:#c9dbff30}}
+@keyframes shine{to{opacity:.45}}
+@keyframes mist{to{background-position:0 50px}}
+@media(prefers-reduced-motion:reduce){.weather-sky,.weather-sky *{animation:none!important}.weather-sky u{top:calc(100% * (var(--speed) - .62))}}
+
+/* Currency */
+.dialog:is([data-kind="5"],[data-kind="7"]){background:linear-gradient(135deg,#ffffff23,transparent 60%),#3a3f49b5}
+mate-market{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(182px,1fr);gap:16px;flex:1;min-height:290px;--trend:#43d68a;--muted:#ffffffb8;font-variant-numeric:tabular-nums}
+mate-market.falling{--trend:#ff858a}
+mate-market section,widget-view[expanded]>*,.widget-builder section{background:#ffffff12;border-radius:17px;padding:14px;min-width:0}
+.currencies,.market-top,.dates,.periods,.converter label{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.currencies label,.converter{font-size:14px;font-weight:600;color:var(--muted);position:relative;min-width:0}
+body .desktop .dialog mate-market input{background:#ffffff10;border-color:transparent;margin:7px 0 0;font-size:16px;font-weight:400;color:white;border-radius:22px;padding:6px 10px;height:35px}
+.currencies input{padding-right:26px!important}
+.currencies label:after{content:"";position:absolute;bottom:15px;right:15px;width:6px;height:6px;border:solid #ffffffa6;border-width:0 1px 1px 0;transform:rotate(45deg);pointer-events:none}
+.currencies label div{position:absolute;top:calc(100% + 6px);left:0;right:0;max-height:min(232px,42vh);z-index:2;background:#494c55ed;backdrop-filter:blur(22px);border:1px solid #ffffff28;box-shadow:0 6px 20px #0004;padding:5px;border-radius:14px;overflow:auto}
+.currencies label button{width:100%;justify-content:start;border-radius:10px;font-size:16px;color:white;font-weight:500}
+.swap{padding:8px;margin-top:24px;color:var(--muted)}
+.market-top{margin:12px 0;flex-wrap:wrap}
+.spot{font-weight:650;font-size:20px}
 .movement{color:var(--trend);font-weight:600}
-.periods{background:#11131d52;border-radius:18px;padding:4px;gap:2px}
-.periods button,.market-actions button{font-size:14px;padding:7px 13px;font-weight:550}
-.periods .active{background:#ffffff22;box-shadow:0 2px 6px #0002}
-.plot{position:relative;flex:1;min-height:96px;color:var(--trend);background:repeating-linear-gradient(0deg,#ffffff13 0 1px,transparent 1px 25%);touch-action:pan-y}
+.periods{gap:2px}
+.periods button{padding:7px 10px;font-weight:600}
+.periods .active{color:#25262c;background:#f1f1f5}
+.converter label{margin-top:10px}
+body .desktop .dialog mate-market .converter input{margin:0;min-width:0}
+.converter b{white-space:nowrap;font-size:13px;color:white}
+.converter span{display:block;text-align:center;margin:6px 26% -4px 0}
+.plot{position:relative;height:min(128px,23vh);color:var(--trend);touch-action:pan-y}
+.dates,.market-status{color:var(--muted);font-size:13px;margin-top:6px}
+.market-status{display:block}
+@media(max-width:760px){mate-market{gap:9px}mate-market section{padding:10px}.periods button{padding:6px}.currencies label{font-size:12px}}
 .plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .plot-status{position:absolute;inset:0;display:grid;place-items:center;color:#dddfe6;font-size:14px}
 .plot-status.loading{background:linear-gradient(105deg,transparent 20%,#ffffff0d,transparent 80%) 0 0/200% 100%;animation:sweep 1.4s linear infinite}
@@ -689,14 +753,6 @@ mate-market.falling{--trend:#ff9c9b}
 .cross{position:absolute;inset-block:0;border-left:1px dashed #fff7;pointer-events:none}
 .cross span{display:block;position:absolute;left:-.5px;transform:translate(-50%,-50%);border-radius:50%;width:11px;height:11px;background:currentColor;border:2px solid #fff}
 .plot output{position:absolute;top:-6px;background:#1f2332f5;border:1px solid #ffffff26;box-shadow:0 3px 12px #0002;color:white;padding:6px 10px;border-radius:9px;font-size:13px;pointer-events:none}
-.dates,.market-range{color:var(--muted);font-size:13px}
-.market-range{justify-content:start;gap:30px;background:#ffffff0b;padding:10px 15px;border-radius:15px}
-.market-range b{display:block;color:white;font-size:17px;margin-top:3px}
-.market-range small{margin-left:auto;font-size:13px}
-.market-actions{justify-content:end}
-.market-actions button{background:#ffffff0f}
-.market-actions button:hover{background:#ffffff20}
-
 .catalog .dock-edit{display:none}
 @media(min-width:1280px){
  .catalog .dock-edit{display:flex;position:absolute;top:11px;right:9px;width:32px;height:32px;padding:0}
@@ -815,17 +871,60 @@ input::selection,textarea::selection{background:#a5befb55;color:white}
 .pc-summary{display:flex;justify-content:space-between;gap:8px}
 .pc-summary b{display:block;margin-top:3px;font-size:18px}
 @media(max-height:570px){.pc-detail{padding:10px 16px}.pc-nav button{padding:5px 12px}.pc-chart{margin:8px 0}}
-.pair-picker{width:min(450px,94vw);max-height:94vh}
-.pair-picker form{padding:18px 21px}
-.pair-picker form .pair-sides{margin:0 0 12px;align-items:center}
-.pair-sides button:not(.swap){flex:1;display:grid;gap:3px;border-radius:14px;border:1px solid #ffffff20;background:#ffffff07}
-.pair-sides button[aria-pressed=true]{background:#9ebafa22;border-color:#accaffb0}
-.pair-sides button small{margin:0;font-size:12px}
-.pair-sides b{font-size:18px}
-.pair-picker .swap{font-family:"Segoe UI Symbol";padding:8px 12px;font-size:22px}
-.pair-picker .pair-options{height:clamp(104px,calc(92vh - 290px),260px);overflow:auto;margin-top:10px;animation:none}
-.pair-options button{width:100%;justify-content:start;padding:9px 13px;border-radius:11px;text-align:left}
-.pair-options b{min-width:66px}
-.pair-options span{font-weight:400;color:#d1d5e0}
-.pair-options i{font-family:inherit;margin-left:auto;color:#95f0c4}
-.pair-picker form>div:last-child{margin-top:12px}
+/* One-file widgets and builder */
+widget-view{display:block;min-height:0;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}
+.widget-value{display:block;font-size:clamp(17px,8cqw,28px);line-height:1.2;font-weight:650;letter-spacing:-.5px}
+widget-view p{margin:6px 0 0;color:#ffffffbe}
+widget-view[expanded]{display:grid;grid-template-columns:1fr 1.25fr;gap:12px;flex:1}
+widget-view[expanded]>section{overflow:auto}
+widget-view[expanded] section div{margin-top:15px;color:var(--muted);font-size:13px}
+widget-view[expanded] section div b{display:block;color:white;font-size:15px;user-select:text}
+.widget-controls{min-height:0;display:flex;flex-direction:column;gap:10px}
+.widget-choices{overflow:auto;flex:1}
+.widget-choices button{width:100%;display:flex;justify-content:space-between;text-align:left;font-size:14px;border-radius:12px}
+.widget-choices b{color:#a1e7c7;flex:none;min-width:3ch;text-align:right;white-space:nowrap}
+.widget-builder{max-height:92vh;overflow:auto}
+.widget-builder section{display:grid;gap:6px;max-height:160px;overflow:auto;overflow-wrap:anywhere;margin-top:12px}
+.widget-builder section b{font-size:21px}
+.widget-builder fieldset{display:flex;gap:12px;padding:0;border:0;margin:0;min-width:0}
+.widget-builder fieldset label{min-width:0;flex:1}
+.widget-builder form{padding:18px 22px}
+.widget-builder form textarea{resize:vertical;min-height:44px}
+.widget-builder form>div:last-child{margin-top:12px}
+.widget-builder output{color:#ffb5af;font-size:13px}
+.widget-builder progress,widget-view progress{width:100%;height:9px;accent-color:#91e7bc}
+.widget-builder form :is(textarea,input,select){margin:5px 0 10px;padding:8px 12px}
+.pin-list button{overflow:hidden;text-overflow:ellipsis}
+.settings #model{padding:18px 23px 20px}
+#model h3,.update-card h3{margin-bottom:26px}
+#model>label{margin:0 0 18px;font-size:17px;font-weight:550;letter-spacing:-.3px}
+#model>label select,#model>label input{display:flex;width:100%;margin:9px 0 0;border-radius:22px;clip-path:inset(0 round 22px);background:#ffffff12;font-size:16px;font-weight:600;height:40px;padding:8px 14px;overflow:hidden;text-overflow:ellipsis}
+#model .catalog-actions{margin:-10px 0 14px;flex-wrap:wrap}
+.catalog-actions button{display:flex;align-items:center;gap:8px;font-size:14px}
+#model .track{margin:14px 0 22px}
+.update-card h3 small{font-size:14px;background:#ffffff14;padding:4px 11px;border-radius:18px;letter-spacing:0}
+.update-card>.row{flex-wrap:wrap;gap:14px}
+.update-card{--update-color:#a6d7ff;font-variant-numeric:tabular-nums}
+.update-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;color:var(--update-color);background:color-mix(in srgb,currentColor 12%,transparent);transition:color .25s,background .25s}
+.update-icon svg{width:23px;height:23px}
+.update-icon :where(path:not(.update-sync)){display:none}
+.update-card:is([data-phase=DOWNLOAD],[data-phase=READY],[data-phase=CURRENT],[data-phase=ERROR],[data-phase=EDITOR]) .update-sync{display:none}
+[data-phase=DOWNLOAD] .update-download{display:block}
+.update-card:is([data-phase=READY],[data-phase=CURRENT]){--update-color:#8eebc1}
+.update-card:is([data-phase=READY],[data-phase=CURRENT]) .update-ok{display:block;stroke-dasharray:1;animation:update-tick .42s .08s ease-out backwards}
+.update-card:is([data-phase=READY],[data-phase=CURRENT]) .update-icon{animation:update-pop .65s ease-out}
+.update-card:is([data-phase=ERROR],[data-phase=EDITOR]){--update-color:#ffbf91}
+.update-card:is([data-phase=ERROR],[data-phase=EDITOR]) .update-warning{display:block}
+.update-card:is([data-phase=CHECK],[data-phase=VERIFY],[data-phase=PREPARE]) svg{animation:update-spin 1.25s linear infinite}
+.update-meter{height:7px;overflow:hidden;border-radius:10px;margin-top:18px;background:#ffffff16}
+.update-meter>div{height:100%;border-radius:inherit;overflow:hidden;background:linear-gradient(100deg,#759afe,#81deff);transition:width .6s linear}
+.update-meter:not(.unknown)>div:after,.update-meter.unknown:after{content:"";display:block;height:100%;background:linear-gradient(105deg,transparent 30%,#ffffffa8 50%,transparent 70%);animation:update-shine 1.65s ease-in-out infinite}
+.update-meter.unknown>div{width:0!important;height:0;transition:none}
+.update-meter.unknown:after{background:linear-gradient(100deg,transparent 25%,var(--update-color) 50%,transparent 75%)}
+@keyframes update-spin{to{transform:rotate(360deg)}}
+@keyframes update-shine{from{transform:translateX(-80%)}to{transform:translateX(80%)}}
+@keyframes update-tick{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes update-pop{0%{transform:scale(.88)}40%{transform:scale(1.09);box-shadow:0 0 0 0 #8eebc138}100%{transform:scale(1);box-shadow:0 0 0 12px #8eebc100}}
+.update-card label.row{margin:22px 0 0;padding-top:18px;border-top:1px solid #ffffff18;flex-wrap:nowrap;font-weight:600}
+.update-card label small{display:block;margin-top:5px;font-weight:400;line-height:1.45}
+.tile .weather em{font:500 clamp(13px,6cqw,15px)/1.35 "Segoe UI",sans-serif;font-size-adjust:none;letter-spacing:0;color:#ffffffbf}

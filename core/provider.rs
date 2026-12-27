@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -36,7 +37,7 @@ fn command(program: &str) -> Command {
     cmd
 }
 
-fn execute(mut cmd: Command, input: String, timeout: u64) -> Result<String, String> {
+fn execute(mut cmd: Command, input: String, timeout: u64, mut on_line: impl FnMut(&str)) -> Result<String, String> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -46,14 +47,24 @@ fn execute(mut cmd: Command, input: String, timeout: u64) -> Result<String, Stri
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let reader = std::thread::spawn(move || {
-        let mut result = String::new();
-        stdout
-            .take(8 * 1024 * 1024)
-            .read_to_string(&mut result)
-            .map(|_| result)
+    let (tx, rx) = mpsc::sync_channel(32);
+    let reader = std::thread::spawn(move || -> std::io::Result<()> {
+        for line in BufReader::new(stdout.take(8 * 1024 * 1024)).lines() {
+            if tx.send(line?).is_err() {
+                break;
+            }
+        }
+        Ok(())
     });
     let started = Instant::now();
+    let limit = Duration::from_secs(timeout);
+    let mut result = String::new();
+    while let Ok(line) = rx.recv_timeout(limit.saturating_sub(started.elapsed())) {
+        on_line(&line);
+        result.push_str(&line);
+        result.push('\n');
+    }
+    result.pop();
     loop {
         if let Some(status) = child.try_wait().map_err(|_| "Ошибка процесса")? {
             if !status.success() {
@@ -63,7 +74,7 @@ fn execute(mut cmd: Command, input: String, timeout: u64) -> Result<String, Stri
             }
             break;
         }
-        if started.elapsed() > Duration::from_secs(timeout) {
+        if started.elapsed() >= limit {
             let _ = child.kill();
             let _ = child.wait();
             return Err("Превышено время ожидания ответа.".into());
@@ -79,7 +90,8 @@ fn execute(mut cmd: Command, input: String, timeout: u64) -> Result<String, Stri
         .join()
         .ok()
         .and_then(Result::ok)
-        .ok_or_else(|| "Ошибка чтения ответа".into())
+        .ok_or("Ошибка чтения ответа")?;
+    Ok(result)
 }
 
 pub fn codex() -> Command {
@@ -192,6 +204,67 @@ pub fn endpoint(url: &str) -> Result<&str, String> {
     Ok(url)
 }
 
+fn parse_json(raw: &str) -> Result<Value, String> {
+    serde_json::from_str(raw).map_err(|_| "Сервер вернул некорректный JSON".into())
+}
+
+#[derive(Default)]
+struct ChatStream {
+    received: bool,
+    done: bool,
+    finished: bool,
+    answer: String,
+    tokens: Option<u64>,
+    error: Option<String>,
+}
+
+impl ChatStream {
+    fn read(&mut self, line: &str, emit: &mut dyn FnMut(&str)) {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else { return };
+        if self.done || self.error.is_some() || data.is_empty() {
+            return;
+        }
+        self.received = true;
+        if data == "[DONE]" {
+            self.done = true;
+            return;
+        }
+        let chunk = match parse_json(data) {
+            Ok(value) if value["error"].is_null() => value,
+            Ok(_) => {
+                self.error = Some("Провайдер прервал генерацию ответа".into());
+                return;
+            }
+            Err(message) => {
+                self.error = Some(message);
+                return;
+            }
+        };
+        if let Some(tokens) = chunk["usage"]["completion_tokens"].as_u64() {
+            self.tokens = Some(tokens);
+        }
+        let choice = &chunk["choices"][0];
+        if let Some(delta) = choice["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
+            self.answer.push_str(delta);
+            emit(delta);
+        }
+        self.finished |= choice["finish_reason"].is_string();
+    }
+
+    fn finish(self) -> Result<(String, Option<u64>), String> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        if !self.done && !self.finished {
+            return Err("Поток ответа прерван".into());
+        }
+        if self.answer.trim().is_empty() {
+            return Err("Модель вернула пустой ответ".into());
+        }
+        Ok((self.answer.trim().into(), self.tokens))
+    }
+}
+
 impl Target {
     /// One independent request, with no chat history, streaming or companion persona.
     pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
@@ -204,12 +277,13 @@ impl Target {
         Ok(answer)
     }
 
-    fn http(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
+    fn http(&self, path: &str, body: Option<Value>, on_line: impl FnMut(&str)) -> Result<String, String> {
         let url = endpoint(&self.profile.url)?;
         let mut cmd = command("curl");
         cmd.args([
             "-q",
             "--silent",
+            "--no-buffer",
             "--globoff",
             "--connect-timeout",
             "8",
@@ -238,14 +312,14 @@ impl Target {
                 json!(body.to_string())
             ));
         }
-        let output = execute(cmd, config, 155)?;
+        let output = execute(cmd, config, 155, on_line)?;
         let (data, status) = output.rsplit_once('\n').ok_or("Нет HTTP-статуса")?;
         if !status.starts_with('2') {
             return Err(format!(
                 "HTTP {status}. Проверьте адрес, модель и права доступа."
             ));
         }
-        serde_json::from_str(data).map_err(|_| "Сервер вернул некорректный JSON".into())
+        Ok(data.to_owned())
     }
 
     pub fn models(&self) -> Result<Vec<String>, String> {
@@ -258,11 +332,11 @@ impl Target {
             let mut cmd = codex();
             cmd.args(["debug", "models"]);
             // Older CLI versions may support --model without a catalog command.
-            return Ok(execute(cmd, String::new(), 15)
+            return Ok(execute(cmd, String::new(), 15, |_| {})
                 .map(|raw| catalog(&raw))
                 .unwrap_or_default());
         }
-        let response = self.http("models", None)?;
+        let response = parse_json(&self.http("models", None, |_| {})?)?;
         let mut models: Vec<_> = response["data"]
             .as_array()
             .ok_or("Нет списка моделей")?
@@ -289,6 +363,17 @@ impl Target {
         files: &[(String, String)],
         instruction: &str,
     ) -> Result<(String, Option<u64>), String> {
+        self.complete(turns, text, files, instruction, None)
+    }
+
+    pub(crate) fn complete(
+        &self,
+        turns: &[(String, String)],
+        text: &str,
+        files: &[(String, String)],
+        instruction: &str,
+        mut emit: Option<&mut dyn FnMut(&str)>,
+    ) -> Result<(String, Option<u64>), String> {
         let mut messages = vec![];
         if !instruction.is_empty() {
             messages.push(json!({"role":"system","content":instruction}));
@@ -311,29 +396,38 @@ impl Target {
             json!(parts)
         };
         messages.push(json!({"role":"user","content":content}));
-        let response = if self.profile.codex {
+        if self.profile.codex {
             return Err("Codex требует отдельной сессии".into());
-        } else {
-            if self.profile.model.trim().is_empty() {
-                return Err("Выберите модель".into());
+        }
+        if self.profile.model.trim().is_empty() {
+            return Err("Выберите модель".into());
+        }
+        let mut payload =
+            json!({"model":self.profile.model.trim(),"messages":messages,"stream":emit.is_some()});
+        if emit.is_some() {
+            payload["stream_options"] = json!({"include_usage":true});
+        }
+        if !self.profile.effort.is_empty() {
+            payload["reasoning_effort"] = json!(self.profile.effort);
+        }
+        if let Some(t) = self.profile.temperature {
+            payload["temperature"] = json!(t as f64 / 10.0)
+        }
+        if let Some(t) = self.profile.top_p {
+            payload["top_p"] = json!(t as f64 / 100.0)
+        }
+        let mut stream = ChatStream::default();
+        let body = self.http("chat/completions", Some(payload), |line| {
+            if let Some(callback) = emit.as_mut() {
+                stream.read(line, callback);
             }
-            let mut payload =
-                json!({"model":self.profile.model.trim(),"messages":messages,"stream":false});
-            if !self.profile.effort.is_empty() {
-                payload["reasoning_effort"] = json!(self.profile.effort);
-            }
-            if let Some(t) = self.profile.temperature {
-                payload["temperature"] = json!(t as f64 / 10.0)
-            }
-            if let Some(t) = self.profile.top_p {
-                payload["top_p"] = json!(t as f64 / 100.0)
-            }
-            self.http("chat/completions", Some(payload))?
-        };
-        let answer = response["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        })?;
+        if stream.received {
+            return stream.finish();
+        }
+        // Some compatible servers ignore stream=true and return one JSON object.
+        let response = parse_json(&body)?;
+        let answer = response["choices"][0]["message"]["content"].as_str().unwrap_or_default();
         if answer.trim().is_empty() {
             return Err("Модель вернула пустой ответ".into());
         }

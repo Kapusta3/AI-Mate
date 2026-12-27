@@ -223,7 +223,15 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                     .map_err(err)?
             }
         }
-        "weather" => feeds::weather(&text).ok_or(if text.is_empty() {
+        "cities" => feeds::cities(&text).ok_or("Не удалось загрузить список городов")?,
+        "widget_files" => desktop_widgets::files()?,
+        "save_card" => {
+            desktop_widgets::save_card(&a.arg, &text)?;
+            json!(true)
+        }
+        "ss14" => feeds::json("https://hub.spacestation14.com/api/servers")
+            .filter(Value::is_array).ok_or("Хаб SS14 недоступен")?,
+        "weather" => feeds::weather(&text, a.id).ok_or(if text.is_empty() {
             "Нет прогноза. Проверьте геолокацию Windows или укажите город."
         } else {
             "Не удалось загрузить прогноз для города"
@@ -257,38 +265,7 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }) {
                 return Err("Проверьте валютную пару".into());
             }
-            let mut points = vec![];
-            if ["BTC", "ETH", "SOL", "LTC"].contains(&x.as_str()) {
-                if let Some(v) = feeds::json(&format!(
-                    "https://api.exchange.coinbase.com/products/{x}-{y}/candles?granularity=86400"
-                )) {
-                    points = v
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .take(n)
-                        .filter_map(|p| Some((p[0].as_i64()?, p[4].as_f64()?)))
-                        .collect();
-                    points.reverse();
-                }
-            } else {
-                let from = chrono::Local::now().date_naive() - chrono::Duration::days(n as i64);
-                if let Some(v) = feeds::json(&format!(
-                    "https://api.frankfurter.dev/v1/{from}..?from={x}&to={y}"
-                )) {
-                    points = v["rates"]
-                        .as_object()
-                        .into_iter()
-                        .flat_map(|m| m.iter())
-                        .filter_map(|(date, p)| {
-                            let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-                            Some((day.and_hms_opt(0,0,0)?.and_utc().timestamp(), p[y.as_str()].as_f64()?))
-                        })
-                        .collect();
-                }
-            }
-            points.sort_by_key(|p| p.0);
-            json!(points)
+            json!(feeds::history(&x,&y,n))
         }
         "media" => json!(media(&text).map_err(|_| "Нет активного плеера")?),
         "notify" => {

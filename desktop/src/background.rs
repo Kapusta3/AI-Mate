@@ -76,15 +76,29 @@ fn library(dir: &Path, op: &str, name: &str, data: &str) -> Result<Value, String
 pub async fn background(op: String, name: String, data: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = super::avatar::root()?;
-        library(
-            &root
-                .parent()
-                .ok_or("Нет папки приложения")?
-                .join("assets/background"),
-            &op,
-            &name,
-            &data,
-        )
+        let app = root.parent().ok_or("Нет папки приложения")?;
+        let dir = app.join("desktop/background");
+        // Older installers only preserve assets/. Keep existing imports accessible
+        // on the first run after upgrading with one of those installers.
+        if op == "list" {
+            let legacy = app.join("assets/background");
+            if legacy.is_dir() {
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                for file in library(&legacy, "list", "", "")?
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(name) = file.as_str() {
+                        let target = dir.join(name);
+                        if !target.exists() {
+                            fs::copy(legacy.join(name), target).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+            }
+        }
+        library(&dir, &op, &name, &data)
     })
     .await
     .map_err(|e| e.to_string())?

@@ -290,7 +290,7 @@ fn thumbnail(url:&str)->Option<String>{
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out,84).encode_image(&img).ok()?;
     Some(format!("data:image/jpeg;base64,{}",STANDARD.encode(out)))
 }
-fn converse(db: &Store, target: Target, input: Input) -> Result<Page> {
+fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channel<String>) -> Result<Page> {
     let mut target = target;
     if input.arg == "fallback" && !target.profile.fallback.is_empty() {
         target.profile.model = target.profile.fallback.clone();
@@ -347,7 +347,7 @@ fn converse(db: &Store, target: Target, input: Input) -> Result<Page> {
         instruction,
         files,
         image: None,
-    })?;
+    }, deltas)?;
     if id != 0 {
         let latest = db.load(id)?;
         if serde_json::to_value(&latest.turns).map_err(err)?
@@ -394,13 +394,13 @@ fn converse(db: &Store, target: Target, input: Input) -> Result<Page> {
     Ok(result)
 }
 #[tauri::command]
-async fn send_message(input: Input, state: tauri::State<'_, Active>) -> Result<Page> {
+async fn send_message(input: Input, deltas: tauri::ipc::Channel<String>, state: tauri::State<'_, Active>) -> Result<Page> {
     let target = state
         .lock()
         .map_err(err)?
         .clone()
         .ok_or("Выберите подключение")?;
-    tauri::async_runtime::spawn_blocking(move || converse(&Store::open()?, target, input))
+    tauri::async_runtime::spawn_blocking(move || converse(&Store::open()?, target, input, deltas))
         .await
         .map_err(err)?
 }
@@ -430,20 +430,17 @@ fn main() {
     else {
         return;
     };
-    #[cfg(windows)]
-    if hand_off_update() { return; }
     if let Ok(db)=Store::open(){general::startup(&general::read(&db))}
     tauri::Builder::default()
         .setup(shell::setup)
         .on_window_event(shell::close)
         .manage(Active::default())
         .invoke_handler(local_only(tauri::generate_handler![
-            chrome::chrome,
+            updates, chrome::chrome,
             desktop_widgets::desktop_widget,
             desktop_widgets::widget_action,
             workspace::workspace,
             background::background,
-            exchange::progress,
             exchange::stop,
             open_chat,
             send_message,

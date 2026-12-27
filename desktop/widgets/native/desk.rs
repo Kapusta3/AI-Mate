@@ -1,27 +1,78 @@
 use super::*;
-#[path = "widgets.rs"]
-mod widgets;
-#[path = "mail.rs"]
-mod mail;
 #[path = "instruments.rs"]
 mod instruments;
+#[path = "mail.rs"]
+mod mail;
+#[path = "widgets.rs"]
+mod widgets;
 use js_sys::Date;
 use serde_json::Value;
-const NAMES: [&str; 12] = [
-    "Заметки",
-    "Мои задачи",
-    "Сегодня",
-    "Напоминания",
-    "Погода",
-    "USD / EUR",
-    "Компьютер",
-    "BTC / USD",
-    "Музыка",
-    "Часы",
-    "Почта",
-    "Оптимизация",
+const BUILTINS: [(&str, &str); 12] = [
+    ("Заметки", ""),
+    ("Мои задачи", ""),
+    ("Сегодня", ""),
+    ("Напоминания", ""),
+    ("Погода", ""),
+    ("Курс", ""),
+    ("Компьютер", ""),
+    ("Курс", ""),
+    ("Музыка", ""),
+    ("Часы", ""),
+    ("Почта", ""),
+    ("Оптимизация", ""),
 ];
-const GLYPHS: [&str; 12] = ["", "", "", "", "", "", "", "", "", "", "", ""];
+const SETTINGS: usize = usize::MAX;
+type Extension = (String, String, String);
+type Catalog = std::collections::BTreeMap<usize, Extension>;
+
+fn register(d: &mut Data, extra: Vec<Extension>) -> Catalog {
+    let mut catalog: Catalog = BUILTINS
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, icon))| (i, (String::new(), name.into(), icon.into())))
+        .collect();
+    let layout = &mut d.layout;
+    let n = BUILTINS.len();
+    if layout.tiles.len() < n {
+        *layout = Layout::default()
+    }
+    layout.extensions.truncate(layout.tiles.len() - n);
+    layout.tiles.truncate(n + layout.extensions.len());
+    layout.more.resize(layout.tiles.len() - 7, true);
+    let mut extra = extra;
+    extra.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, name, icon) in extra {
+        let i = if let Some(i) = layout.extensions.iter().position(|v| v == &id) {
+            n + i
+        } else {
+            if layout.tiles.len() >= 1024 {
+                continue;
+            }
+            layout.extensions.push(id.clone());
+            layout.tiles.push([0, 0, 4, 2]);
+            layout.more.push(true);
+            layout.tiles.len() - 1
+        };
+        catalog.insert(i, (id, name, icon));
+    }
+    for i in n..layout.tiles.len() {
+        if !catalog.contains_key(&i) {
+            layout.more[i - 7] = true
+        }
+    }
+    catalog
+}
+fn rate(rates: &Value, pair: &[String; 2]) -> Option<f64> {
+    let read = |code: &String| {
+        rates[code]
+            .as_str()?
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.)
+    };
+    let value = read(&pair[1])? / read(&pair[0])?;
+    value.is_finite().then_some(value)
+}
 fn hidden(d: &Data, i: usize) -> bool {
     if i < 7 {
         d.hidden[i]
@@ -43,7 +94,8 @@ fn toggle(d: &mut Data, i: usize) {
             }
         }
         rows.sort_unstable();
-        let slot = rows.into_iter()
+        let slot = rows
+            .into_iter()
             .flat_map(|y| (0..=12 - w).map(move |x| [x, y, w, h]))
             .find(|&r| valid(d, i, r));
         if let Some(r) = slot {
@@ -107,9 +159,12 @@ fn valid(d: &Data, i: usize, r: [i32; 4]) -> bool {
 #[derive(Clone, Copy)]
 struct Board {
     data: Sig<Data>,
-    feed: Sig<[String; 12]>,
+    catalog: Sig<Catalog>,
+    feed: Sig<[String; BUILTINS.len()]>,
     cover: Sig<String>,
     sampling: Sig<bool>,
+    dirty: Sig<bool>,
+    saving: Sig<bool>,
     stats: Sig<Value>,
     samples: Sig<Vec<Value>>,
     analog: Sig<bool>,
@@ -120,26 +175,65 @@ struct Board {
     list: Sig<usize>,
 }
 impl Board {
+    fn title(self, i: usize) -> String {
+        if matches!(i, 5 | 7) {
+            return self
+                .data
+                .with(|d| d.layout.pairs[usize::from(i == 7)].join(" / "));
+        }
+        self.catalog.with(|m| {
+            m.get(&i)
+                .map(|v| v.1.clone())
+                .unwrap_or_else(|| "Настройка виджетов".into())
+        })
+    }
+    fn icon(self, i: usize) -> String {
+        self.catalog
+            .with(|m| m.get(&i).map(|v| v.2.clone()).unwrap_or_else(|| "".into()))
+    }
+    fn key(self, i: usize) -> String {
+        self.catalog.with_untracked(|m| m[&i].0.clone())
+    }
     fn change(self, f: impl FnOnce(&mut Data)) {
         self.data.update(f);
-        let board = Some(self.data.get_untracked());
+        self.save();
+    }
+    fn save(self) {
+        // Serialize saves. A slow previous request must not overwrite newer settings.
+        self.dirty.set(true);
+        if self.saving.get_untracked() {
+            return;
+        }
+        self.saving.set(true);
         spawn_local(async move {
-            if let Err(e) = work::<bool>(Input {
-                board,
-                ..op("desk")
-            })
-            .await
-            {
-                notify(e)
+            while self.dirty.get_untracked() {
+                self.dirty.set(false);
+                let board = Some(self.data.get_untracked());
+                if let Err(e) = work::<bool>(Input {
+                    board,
+                    ..op("desk")
+                })
+                .await
+                {
+                    notify(e)
+                }
             }
+            self.saving.set(false)
         })
     }
     fn read(self, i: usize, cmd: &str) {
-        if i==6 {if self.sampling.get_untracked(){return}self.sampling.set(true)}
+        if i == 6 {
+            if self.sampling.get_untracked() {
+                return;
+            }
+            self.sampling.set(true)
+        }
         let manual = !cmd.is_empty();
-        if matches!(i,5|7) {
-            let pairs=self.data.with_untracked(|d|d.layout.pairs.clone());
-            for pair in pairs { preload_chart(&pair.join("-"), manual); }
+        if matches!(i, 5 | 7) {
+            let pairs = self.data.with_untracked(|d| d.layout.pairs.clone());
+            for pair in pairs {
+                preload_chart(&pair.join("-"), manual);
+            }
         }
         let mut a = op(match i {
             4 => "weather",
@@ -150,28 +244,43 @@ impl Board {
             _ => return,
         });
         a.text = if i == 4 {
-            self.data.get_untracked().city
+            a.id = self.data.with_untracked(|d| d.city_id);
+            self.data.with_untracked(|d| d.city.clone())
         } else {
             cmd.into()
         };
-        if i==4 && !manual {
-            if let Ok((city,t,v))=serde_json::from_str::<(String,i64,Value)>(&local("weatherCacheV2")){
-                if city==a.text && (0..3600).contains(&(now()-t)){
+        let location = (a.id, a.text.clone());
+        if i == 4 && !manual {
+            if let Ok((city, t, v)) =
+                serde_json::from_str::<((i64, String), i64, Value)>(&local("weatherCacheV3"))
+            {
+                if city == location && (0..3600).contains(&(now() - t)) {
                     self.forecast.set(v);
-                    if now()-t<600{return}
+                    if now() - t < 600 {
+                        return;
+                    }
                 }
             }
         }
         spawn_local(async move {
-            let city=a.text.clone();
-            let result=work::<Value>(a).await;
-            if i==6 {self.sampling.set(false)}
-            if i==4 && city!=self.data.get_untracked().city{return}
+            let result = work::<Value>(a).await;
+            if i == 6 {
+                self.sampling.set(false)
+            }
+            if i == 4
+                && self
+                    .data
+                    .with_untracked(|d| location.0 != d.city_id || location.1 != d.city)
+            {
+                return;
+            }
             match result {
-                Ok(v) if i==4 => {
-                    if let Ok(cache)=serde_json::to_string(&(city,now(),&v)){remember("weatherCacheV2",&cache)}
+                Ok(v) if i == 4 => {
+                    if let Ok(cache) = serde_json::to_string(&(location, now(), &v)) {
+                        remember("weatherCacheV3", &cache)
+                    }
                     self.forecast.set(v)
-                },
+                }
                 Ok(v) if matches!(i, 5 | 7) => {
                     let t = now();
                     let entries = self.data.with_untracked(|d| {
@@ -187,9 +296,7 @@ impl Board {
                                 {
                                     return None;
                                 }
-                                let rate = |x: &str| v[x].as_str()?.parse::<f64>().ok();
-                                let value = rate(&pair[1])? / rate(&pair[0])?;
-                                value.is_finite().then_some((key, value))
+                                Some((key, rate(&v, pair)?))
                             })
                             .collect::<Vec<_>>()
                     });
@@ -205,18 +312,26 @@ impl Board {
                     self.feed.update(|f| f[i].clear());
                     self.rates.set(v)
                 }
-                Ok(v) if i==6=>{
+                Ok(v) if i == 6 => {
                     self.samples.update(|log| {
-                        if log.len() >= 40 { log.remove(0); }
+                        if log.len() >= 40 {
+                            log.remove(0);
+                        }
                         log.push(v.clone());
                     });
                     self.stats.set(v)
-                },
+                }
                 Ok(v) if i == 8 => {
                     self.playing.set(v["playing"].as_bool().unwrap_or_default());
-                    if let Some(track)=v["name"].as_str().filter(|s|!s.trim().is_empty()){
-                        if self.data.with_untracked(|d|d.recent_tracks.first().map(String::as_str)!=Some(track)){
-                            self.change(|d|{d.recent_tracks.retain(|t|t!=track);d.recent_tracks.insert(0,track.to_owned());d.recent_tracks.truncate(20)})
+                    if let Some(track) = v["name"].as_str().filter(|s| !s.trim().is_empty()) {
+                        if self.data.with_untracked(|d| {
+                            d.recent_tracks.first().map(String::as_str) != Some(track)
+                        }) {
+                            self.change(|d| {
+                                d.recent_tracks.retain(|t| t != track);
+                                d.recent_tracks.insert(0, track.to_owned());
+                                d.recent_tracks.truncate(20)
+                            })
                         }
                     }
                     self.cover
@@ -228,9 +343,19 @@ impl Board {
                     .feed
                     .update(|f| f[i] = v.as_str().unwrap_or_default().into()),
                 Err(e) => {
-                    if i==8{self.cover.set(String::new());self.playing.set(false)}
-                    if i==4 {self.forecast.set(Value::String(e.clone()))}
-                    if manual || (self.feed.with_untracked(|f| f[i] != e) && e != "Нет активного плеера") {
+                    if matches!(i, 5 | 7) {
+                        self.rates.set(Value::Null)
+                    }
+                    if i == 8 {
+                        self.cover.set(String::new());
+                        self.playing.set(false)
+                    }
+                    if i == 4 {
+                        self.forecast.set(Value::String(e.clone()))
+                    }
+                    if manual
+                        || (self.feed.with_untracked(|f| f[i] != e) && e != "Нет активного плеера")
+                    {
                         notify(e.clone());
                     }
                     self.feed.update(|f| f[i] = e)
@@ -269,18 +394,6 @@ impl Board {
                 .map(|(_, t)| format!("{}  {}", stamp(t.0).replace('T', " "), t.1))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            5 | 7 => {
-                let [a, b] = &d.layout.pairs[usize::from(i == 7)];
-                self.rates.with(|v| {
-                    let rate = |s: &String| v[s.as_str()].as_str()?.parse::<f64>().ok();
-                    match (rate(a), rate(b)) {
-                        (Some(x), Some(y)) => format!("{:.3}", y / x),
-                        _ => "Обновить".into(),
-                    }
-                })
-            }
-
-
             _ => self.feed.with(|f| f[i].clone()),
         }
     }
@@ -291,9 +404,17 @@ pub fn Desktop() -> impl IntoView {
     let tab = u.tab;
     let b = Board {
         data: sig(),
+        catalog: sig(),
         feed: sig(),
         cover: sig(),
-        sampling:sig(),stats:sig(),samples:sig(),analog:RwSignal::new(local("clockStyle")=="analog"),playing:sig(),forecast: sig(),
+        sampling: sig(),
+        dirty: sig(),
+        saving: sig(),
+        stats: sig(),
+        samples: sig(),
+        analog: RwSignal::new(local("clockStyle") == "analog"),
+        playing: sig(),
+        forecast: sig(),
         rates: sig(),
         tick: RwSignal::new(now()),
         list: sig(),
@@ -316,7 +437,9 @@ pub fn Desktop() -> impl IntoView {
         if data.with_untracked(|d| hidden(d, i)) {
             return;
         }
-        if !u.wide.get_untracked() {catalog.set(false);}
+        if !u.wide.get_untracked() {
+            catalog.set(false);
+        }
         opened.set(None);
         b.read(i, "");
         request_animation_frame(move || {
@@ -335,7 +458,16 @@ pub fn Desktop() -> impl IntoView {
                 d.groups.resize(d.tasks.len(), 0);
                 d.daily.resize(d.alarms.len(), false);
                 d.off.resize(d.alarms.len(), false);
+                let files = load_widgets().await.as_string().unwrap_or_default();
+                let entries = serde_json::from_str(&files).unwrap_or_default();
+                let old_count = d.layout.extensions.len();
+                let registry = register(&mut d, entries);
+                let added = old_count != d.layout.extensions.len();
                 data.set(d);
+                b.catalog.set(registry);
+                if added {
+                    b.save();
+                }
                 loaded.set(true)
             }
             Err(e) => notify(e),
@@ -343,12 +475,10 @@ pub fn Desktop() -> impl IntoView {
     });
     let open = move |i| {
         creating.set(!matches!(i, 0..=3));
-        if !u.wide.get_untracked() {catalog.set(false);}
-        text.set(if i == 4 {
-            data.get_untracked().city
-        } else {
-            String::new()
-        });
+        if !u.wide.get_untracked() {
+            catalog.set(false);
+        }
+        text.set(String::new());
         index.set(None);
         opened.set(Some(i));
         daily.set(false);
@@ -358,21 +488,35 @@ pub fn Desktop() -> impl IntoView {
         }
     };
     Effect::new(move |_| {
-        if tab.get()!=1 && !u.wide.get_untracked() {catalog.set(false)}
+        if tab.get() != 1 && !u.wide.get_untracked() {
+            catalog.set(false)
+        }
         if loaded.get() {
             for i in [4, 6, 8, 11] {
                 if pinned(i) || (tab.get() == 1 && i != 11 && !hidden(&data.get_untracked(), i)) {
                     b.read(i, "")
                 }
             }
-            if pinned(5) || pinned(7) || (tab.get()==1 && data.with_untracked(|d|!hidden(d,5)||!hidden(d,7))) {
+            if pinned(5)
+                || pinned(7)
+                || (tab.get() == 1 && data.with_untracked(|d| !hidden(d, 5) || !hidden(d, 7)))
+            {
                 b.read(5, "")
             }
         }
     });
-    set_interval(move||{
-        if loaded.get_untracked() && (opened.get_untracked()==Some(6) || pinned(6) || (tab.get_untracked()==1 && data.with_untracked(|d|!hidden(d,6)))){b.read(6,"")}
-    },Duration::from_millis(1500));
+    set_interval(
+        move || {
+            if loaded.get_untracked()
+                && (opened.get_untracked() == Some(6)
+                    || pinned(6)
+                    || (tab.get_untracked() == 1 && data.with_untracked(|d| !hidden(d, 6))))
+            {
+                b.read(6, "")
+            }
+        },
+        Duration::from_millis(1500),
+    );
     set_interval(
         move || {
             let t = now();
@@ -380,9 +524,15 @@ pub fn Desktop() -> impl IntoView {
             if !loaded.get_untracked() {
                 return;
             }
-            let visible = |i| pinned(i) || (tab.get_untracked()==1 && data.with_untracked(|d|!hidden(d,i)));
-            if t%1800==0 && visible(4){b.read(4,"")}
-            if t%1800==0 && (pinned(5) || pinned(7)){b.read(5,"")}
+            let visible = |i| {
+                pinned(i) || (tab.get_untracked() == 1 && data.with_untracked(|d| !hidden(d, i)))
+            };
+            if t % 1800 == 0 && visible(4) {
+                b.read(4, "")
+            }
+            if t % 300 == 0 && (visible(5) || visible(7)) {
+                b.read(5, "")
+            }
             if t % 5 == 0 && visible(8) {
                 b.read(8, "")
             }
@@ -426,40 +576,87 @@ pub fn Desktop() -> impl IntoView {
         Duration::from_secs(1),
     );
     let commit_layout = move |e: leptos::ev::Event| {
-        if !edit.get_untracked() {return}
-        let Ok(tiles) = serde_json::from_str::<[[i32;4];12]>(&event_target_value(&e)) else {return};
+        if !edit.get_untracked() {
+            return;
+        }
+        let Ok(tiles) = serde_json::from_str::<Vec<[i32; 4]>>(&event_target_value(&e)) else {
+            return;
+        };
         let mut next = data.get_untracked();
-        next.layout.tiles = tiles;
-        if tiles.iter().enumerate().all(|(i,&r)|hidden(&next,i) || valid(&next,i,r)) {
+        if next.layout.tiles.len() != tiles.len() {
+            return;
+        }
+        next.layout.tiles = tiles.clone();
+        if tiles
+            .iter()
+            .enumerate()
+            .all(|(i, &r)| hidden(&next, i) || valid(&next, i, r))
+        {
             b.change(|d| d.layout.tiles = tiles)
         }
     };
+    let indices = move || b.catalog.with(|m| m.keys().copied().collect::<Vec<_>>());
+    let register_card = move |e: leptos::ev::Event| {
+        let Ok((entries, key)) =
+            serde_json::from_str::<(Vec<Extension>, String)>(&event_target_value(&e))
+        else {
+            return;
+        };
+        b.change(|d| {
+            let registry = register(d, entries);
+            if let Some((&idx, _)) = registry.iter().find(|(_, v)| v.0 == key) {
+                if hidden(d, idx) {
+                    toggle(d, idx)
+                }
+            }
+            b.catalog.set(registry);
+        });
+        opened.set(None);
+        if !u.wide.get_untracked() {
+            catalog.set(false)
+        }
+        request_animation_frame(move || {
+            if let Some(el) = grid.get_untracked() {
+                if let Some(idx) = b
+                    .catalog
+                    .with_untracked(|m| m.iter().find(|(_, v)| v.0 == key).map(|v| *v.0))
+                {
+                    if let Ok(Some(tile)) = el.query_selector(&format!("[data-widget='{idx}']")) {
+                        tile.scroll_into_view()
+                    }
+                }
+            }
+        });
+    };
     view! {
     <div class="screen desktop" hidden=move||tab.get()!=1>
+    <input type="hidden" id="register-widget" on:change=register_card/>
     <input type="hidden" id="commit-layout" on:change=commit_layout/>
-    <div class="rail"><button id="open-catalog" title="Каталог" on:click=move |_|catalog.update(|v|*v=!*v)><i>""</i></button><button title="Редактор сетки" class:active=edit on:click=move |_|edit.update(|e|*e=!*e)><i>""</i></button><button title="Параметры" on:click=move |_|open(13)><i>""</i></button></div>
+    <div class="rail"><button id="open-catalog" title="Каталог" on:click=move |_|catalog.update(|v|*v=!*v)><i>""</i></button><button title="Редактор сетки" class:active=edit on:click=move |_|edit.update(|e|*e=!*e)><i>""</i></button><button title="Параметры" on:click=move |_|open(SETTINGS)><i>""</i></button></div>
     <aside class="catalog glass" class:expanded=catalog inert=move||(!catalog.get()).then_some("")><button on:click=move |_|catalog.set(false)><i>""</i><strong>"Рабочий стол"</strong></button>
     <button class="dock-edit" title="Изменить раскладку" class:active=edit on:click=move |_|edit.update(|e|*e=!*e)><i>{move||if edit.get(){""}else{""}}</i></button>
     <div class="pin-tabs"><button class:active=windows on:click=move |_|windows.set(true)>"Windows"</button><button class:active=move||!windows.get() on:click=move |_|windows.set(false)>"В AI Mate"</button></div>
     <div class="pin-list" hidden=move||!windows.get()>
     <small>"Закрепить на рабочем столе Windows"</small>
-    {NAMES.into_iter().enumerate().map(|(i,name)|view!{
-        <button data-pin=i disabled=move||!loaded.get() on:click=move |_|if !pinned(i){b.read(i,"")}><i>{GLYPHS[i]}</i>{name}</button>
-    }).collect_view()}
+    <For each=indices key=|i|*i children=move|i|view!{
+        <button data-pin=i disabled=move||!loaded.get() on:click=move |_|if !pinned(i){b.read(i,"")}><i>{move||b.icon(i)}</i>{move||b.title(i)}</button>
+    }/>
     </div>
     <div class="pin-list" hidden=windows>
     <button on:click=move |_|{edit.update(|v|*v=!*v);if !u.wide.get_untracked(){catalog.set(false)}}><i>""</i>{move||if edit.get(){"Готово"}else{"Редактировать"}}</button>
-    <button on:click=move |_|open(13)><i>""</i>"Настройка виджетов"</button><hr/><small>"Добавить виджеты"</small>
-    {NAMES.into_iter().enumerate().map(|(i,name)|view!{<button hidden=move||!data.with(|d|hidden(d,i)) on:click=move |_|toggle_widget(i)><i>""</i>{name}</button>}).collect_view()}
-    <small hidden=move||data.with(|d|(0..12).any(|i|hidden(d,i)))>"Все виджеты на столе"</small><small>"На рабочем столе"</small>
-    {NAMES.into_iter().enumerate().map(|(i,name)|view!{<button hidden=move||data.with(|d|hidden(d,i)) on:click=move |_|b.change(|d|toggle(d,i))><i>""</i>{name}</button>}).collect_view()}
+    <button on:click=move |_|open(SETTINGS)><i>""</i>"Настройка виджетов"</button>
+    <button disabled=move||!loaded.get() on:click=move |_|create_widget()><i>""</i>"Создать виджет"</button>
+    <hr/><small>"Добавить виджеты"</small>
+    <For each=indices key=|i|*i children=move|i|view!{<button hidden=move||!data.with(|d|hidden(d,i)) on:click=move |_|toggle_widget(i)><i>""</i>{move||b.title(i)}</button>}/>
+    <small hidden=move||indices().into_iter().any(|i|data.with(|d|hidden(d,i)))>"Все виджеты на столе"</small><small>"На рабочем столе"</small>
+    <For each=indices key=|i|*i children=move|i|view!{<button hidden=move||data.with(|d|hidden(d,i)) on:click=move |_|b.change(|d|toggle(d,i))><i>""</i>{move||b.title(i)}</button>}/>
     </div></aside>
     <button class="scrim" hidden=move||!catalog.get() on:click=move |_|catalog.set(false) aria-label="Закрыть панель"></button><div class="board"><div class="tiles" node_ref=grid class:arranging=edit data-layout=move||data.with(|d|serde_json::to_string(&d.layout.tiles).unwrap_or_default())>
-    {(0..12usize).map(|i|view!{
+    <For each=indices key=|i|*i children=move|i|view!{
     <button hidden data-open-widget=i on:click=move |_|{u.go(1);open(i)}></button>
     <div class="tile glass" data-widget=i class:editing=edit hidden=move||data.with(|d|hidden(d,i)) style=move||{let [x,y,w,h]=data.with(|d|d.layout.tiles[i]);format!("grid-column:{} / span {w};grid-row:{} / span {h}",x+1,y+1)}
     on:click=move |_|if !edit.get(){open(i)}>
-    <strong hidden=move||matches!(i,8|9)&&!edit.get()><i>{GLYPHS[i]}</i><span>{move||if matches!(i,5|7){data.with(|d|d.layout.pairs[usize::from(i==7)].join(" / "))}else if i==4{widgets::city(b)}else{NAMES[i].into()}}</span>
+    <strong hidden=move||matches!(i,8|9)&&!edit.get()><i>{move||b.icon(i)}</i><span>{move||if i==4{widgets::city(b)}else{b.title(i)}}</span>
     <small hidden=i!=0>{move||data.with(|d|d.notes.len())}</small>
     <small hidden=i!=2>{widgets::day_label}</small>
     <button hidden=move||edit.get()||!matches!(i,1|3) on:click=move |e|{e.stop_propagation();open(i);creating.set(true)}>"＋"</button>
@@ -468,11 +665,11 @@ pub fn Desktop() -> impl IntoView {
     <button class="pill" hidden=i!=0 on:click=move |e|{e.stop_propagation();open(0);creating.set(true)}> "+ Новая заметка"</button>
     <span class="resize" hidden=move||!edit.get()>"◢"</span>
     </div>
-    }).collect_view()}</div></div>
+    }/></div></div>
     {move||opened.get().map(|i|{
     let add=move |_|{
     let s=text.get_untracked().trim().to_owned();let j=index.get_untracked();let when=date.get_untracked();
-    if s.is_empty()&&i!=4{return}
+    if s.is_empty(){return}
     if i==3 && (when.len()!=16 || when.get(11..13).and_then(|h|h.parse::<u8>().ok()).is_none_or(|h|h>23)){notify("Укажите время от 00:00 до 23:59".into());return}
     let at=Date::parse(&when);
     if matches!(i,2|3)&&(!at.is_finite()||when.len()<10){notify("Укажите дату".into());return}
@@ -481,44 +678,35 @@ pub fn Desktop() -> impl IntoView {
     1=>if let Some(j)=j{d.tasks[j].0=s}else{d.tasks.push((s,false));d.groups.push(b.list.get_untracked())},
     2=>{let item=(when[..10].to_owned(),s);if let Some(j)=j{d.events[j]=item}else{d.events.push(item)}},
     3=>{let item=((at/1000.)as i64,s);if let Some(j)=j{d.alarms[j]=item;d.daily[j]=daily.get_untracked()}else{d.alarms.push(item);d.off.push(false);d.daily.push(daily.get_untracked())}},
-    4=>d.city=s,_=>()
+    _=>()
     }});
-    if i==4{b.read(4,"")}else{text.set(String::new())}index.set(None);creating.set(!matches!(i,0..=3));
+    text.set(String::new());index.set(None);creating.set(!matches!(i,0..=3));
     };
     view!{
     <div class="shade" on:click=move |_|opened.set(None)><div class="dialog glass" data-kind=i on:click=move |e|e.stop_propagation()>
-    <div class="row modal-head"><h3><i>{GLYPHS.get(i).copied().unwrap_or("")}</i>{NAMES.get(i).copied().unwrap_or("Настройка виджетов")}</h3><div hidden=i!=4 class="location">
+    <div class="row modal-head"><h3><i>{move||b.icon(i)}</i>{move||b.title(i)}</h3><div hidden=i!=4 class="location">
     <details><summary>{move||widgets::city(b)}" ⌄"</summary><div class="place">
-    <input placeholder="Город" prop:value=text on:input=move|e|text.set(event_target_value(&e))/>
-    <button on:click=add>"Сохранить"</button>
-    <button on:click=move |_|{text.set(String::new());b.change(|d|d.city.clear());b.read(4,"auto")}>"Геолокация Windows"</button>
+    <city-picker></city-picker>
+    <input type="hidden" on:change=move|e|{
+        if let Ok((id,name))=serde_json::from_str::<(i64,String)>(&event_target_value(&e)){
+            b.forecast.set(Value::Null);
+            b.change(|d|{d.city_id=id;d.city=name});b.read(4,"select")
+        }
+    }/>
+    <button on:click=move |_|{b.forecast.set(Value::Null);b.change(|d|{d.city_id=0;d.city.clear()});b.read(4,"auto")}>"Геолокация Windows"</button>
     </div></details><button title="Обновить" on:click=move |_|b.read(4,"refresh")><i>""</i></button></div>
     <div><button hidden=move||!matches!(i,0..=3) on:click=move |_|{creating.set(true);index.set(None);text.set(String::new())}>"＋"</button><button title="Закрыть" on:click=move |_|opened.set(None)>"×"</button></div></div>
     {if i==4{widgets::forecast(b)}else if i==6{instruments::computer(b).into_any()}else if i==9{instruments::clock(b,true).into_any()}else if i==10{mail::panel().into_any()}else if matches!(i,5|7){
-    let pair=move||data.with(|d|d.layout.pairs[usize::from(i==7)].clone());
-    view!{
-    <mate-market pair=move||pair().join("-") price=move||{
-        let [a,z]=pair();
-        b.rates.with(|v|{let rate=|k:&str|v[k].as_str()?.parse::<f64>().ok();(move||Some(rate(&z)?/rate(&a)?))().unwrap_or_default().to_string()})
-    } quotes=move||data.with(|d|serde_json::to_string(&d.quotes.get(&pair().join("-"))).unwrap_or_default())></mate-market>
-    <div class="market-actions"><button on:click=move |_|b.read(i,"refresh")><i>""</i>"Обновить"</button>
-    <button on:click=move |_|{
-        let current=pair().join("/");
-        let codes=b.rates.with_untracked(|v|v.as_object().map(|m|m.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
-        spawn_local(async move{if let Some(value)=choose_pair(&current,&codes).await.as_string(){
-            let codes:Vec<_>=value.split('/').map(|s|s.trim().to_ascii_uppercase()).collect();
-            if codes.len()!=2 || codes[0]==codes[1] || !codes.iter().all(|s|(1..=12).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_alphanumeric())){
-                notify("Укажите две валюты через /, например EUR/USD".into());return
-            }
-            b.change(|d|d.layout.pairs[usize::from(i==7)]=[codes[0].clone(),codes[1].clone()]);b.read(i,"")
-        }})
-    }>"Выбрать пару"</button></div>
-    }.into_any()}else if i==13{view!{
-    <div class="profiles">{NAMES.into_iter().enumerate().map(|(j,n)|view!{<button class:active=move||!data.with(|d|hidden(d,j)) on:click=move |_|toggle_widget(j)>{n}</button>}).collect_view()}</div>
+    widgets::market(b,i,true)
+    }else if i==SETTINGS{view!{
+    <button class="pill" disabled=move||!loaded.get() on:click=move |_|create_widget()>"＋ Создать виджет"</button>
+    <div class="profiles"><For each=indices key=|j|*j children=move|j|view!{<button class:active=move||!data.with(|d|hidden(d,j)) on:click=move |_|toggle_widget(j)>{move||b.title(j)}</button>}/></div>
     {["Процессор","Память","Видеокарта","Температура и видеопамять"].into_iter().enumerate().map(|(j,label)|view!{
     <label class="row">{label}<input type="checkbox" prop:checked=move||!data.with(|d|d.sensors[j]) on:change=move |_|b.change(|d|d.sensors[j]=!d.sensors[j])/></label>
     }).collect_view()}
-    <p>"Перетащите карточку на соседнюю, чтобы поменять их местами. Тяните за угол для изменения размера. Esc отменяет перемещение."</p><button class="pill" on:click=move |_|b.change(|d|{d.layout=Layout::default();d.hidden=[false;7]})>"Сбросить сетку"</button>}.into_any()}
+    <p>"Перетащите карточку на соседнюю, чтобы поменять их местами. Тяните за угол для изменения размера. Esc отменяет перемещение."</p><button class="pill" on:click=move |_|b.change(|d|{d.layout.tiles[..BUILTINS.len()].copy_from_slice(&Layout::default().tiles);
+        d.layout.more.fill(true);d.layout.more[..BUILTINS.len()-7].fill(false);d.hidden=[false;7]})>"Сбросить сетку"</button>}.into_any()}
+    else if i>=BUILTINS.len(){view!{<widget-view name=b.key(i) expanded="true"></widget-view>}.into_any()}
     else{view!{
     <div class="profiles list-picker" hidden=i!=1>{move||std::iter::once("Мои задачи".into()).chain(data.get().lists).enumerate().map(|(j,n)|view!{
     <button class:active=move||b.list.get()==j on:click=move |_|{index.set(None);text.set(String::new());b.list.set(j)}>{n}</button>}).collect_view()}
@@ -559,9 +747,9 @@ pub fn Desktop() -> impl IntoView {
         }/>
     </div>
     <label hidden=i!=3><input type="checkbox" prop:checked=daily on:change=move|e|daily.set(event_target_checked(&e))/>" Ежедневно"</label>
-    <textarea rows=if i==0{"6"}else{"1"} placeholder=if i==4{"Город или геолокация Windows"}else{"Введите текст"} prop:value=text on:input=move|e|text.set(event_target_value(&e))></textarea>
+    <textarea rows=if i==0{"6"}else{"1"} placeholder="Введите текст" prop:value=text on:input=move|e|text.set(event_target_value(&e))></textarea>
     <button hidden=move||i!=0||index.get().is_none() on:click=move |_|{if let Some(j)=index.get_untracked(){b.change(|d|remove(d,0,j));index.set(None);text.set(String::new());creating.set(false)}}>"Удалить"</button>
-    <button class="primary" on:click=add>{move||if index.get().is_some()||i==4{"Сохранить"}else{"+ Добавить"}}</button></div>
+    <button class="primary" on:click=add>{move||if index.get().is_some(){"Сохранить"}else{"+ Добавить"}}</button></div>
     {move||{let d=data.get();let rows:Vec<(usize,String)>=match i{
     0=>vec![],
     1=>d.tasks.iter().enumerate().filter(|(j,_)|d.groups[*j]==b.list.get()).map(|(j,t)|(j,t.0.clone())).collect(),

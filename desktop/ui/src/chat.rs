@@ -1,6 +1,21 @@
 use super::*;
 use base64::Engine;
 use pulldown_cmark::{html, Event, Parser, Tag, TagEnd};
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = window, js_name = sendChat)]
+    async fn send_chat(input: JsValue, on_delta: &js_sys::Function) -> Result<JsValue, JsValue>;
+}
+
+async fn stream_answer(input: Input, emit: impl FnMut(String) + 'static) -> Result<Page, String> {
+    let input = serde_wasm_bindgen::to_value(&input).map_err(|e| e.to_string())?;
+    let callback = Closure::wrap(Box::new(emit) as Box<dyn FnMut(String)>);
+    let data = send_chat(input, callback.as_ref().unchecked_ref())
+        .await
+        .map_err(|e| e.as_string().unwrap_or("Ошибка связи".into()))?;
+    serde_wasm_bindgen::from_value(data).map_err(|e| e.to_string())
+}
 fn markdown(s: &str) -> String {
     let mut out = String::new();
     html::push_html(
@@ -130,7 +145,14 @@ pub fn Chat() -> impl IntoView {
         };
         spawn_local(async move {
             let result: Result<Page, String> = match action {
-                "send" | "retry" => call("send_message", input).await,
+                "send" | "retry" => stream_answer(input, move |delta| {
+                    partial.update(|s| s.push_str(&delta));
+                    request_animation_frame(move || {
+                        if let Some(el) = bottom.get_untracked() {
+                            el.scroll_into_view()
+                        }
+                    });
+                }).await,
                 "open" => {
                     async {
                         let (old, changed) =
@@ -173,23 +195,6 @@ pub fn Chat() -> impl IntoView {
         });
     };
     let submit = move || load(page.with_untracked(|p| p.id), "send", draft.get_untracked());
-    let progress = move || {
-        if pending.get_untracked() {
-            spawn_local(async move {
-                if let Ok(t) = call::<String>("progress", Input::default()).await {
-                    if !t.is_empty() && partial.get_untracked() != t {
-                        partial.set(t);
-                        request_animation_frame(move || {
-                            if let Some(el) = bottom.get_untracked() {
-                                el.scroll_into_view()
-                            }
-                        })
-                    }
-                }
-            })
-        }
-    };
-    set_interval(progress, Duration::from_millis(180));
     let show_history = move |e: web_sys::MouseEvent| {
         e.stop_propagation();
         history.update(|v| *v = !*v)

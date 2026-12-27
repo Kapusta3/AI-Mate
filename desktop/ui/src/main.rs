@@ -7,8 +7,10 @@ use wasm_bindgen_futures::spawn_local;
 mod api;
 use api::*;
 mod chat;
+#[path = "../../widgets/native/desk.rs"]
 mod desk;
 mod panels;
+mod updates;
 mod general;
 
 #[wasm_bindgen]
@@ -25,8 +27,10 @@ extern "C" {
     fn first_day()->u32;
     #[wasm_bindgen(js_namespace=window,js_name=mateDialog)]
     async fn mate_dialog(title:&str, value:&str, mode:&str)->JsValue;
-    #[wasm_bindgen(js_namespace=window,js_name=choosePair)]
-    async fn choose_pair(current:&str,codes:&str)->JsValue;
+    #[wasm_bindgen(js_namespace=window,js_name=loadWidgets)]
+    async fn load_widgets()->JsValue;
+    #[wasm_bindgen(js_namespace=window,js_name=createWidget)]
+    fn create_widget();
     #[wasm_bindgen(js_namespace=window,js_name=preloadChart)]
     fn preload_chart(pair:&str, refresh:bool);
     #[wasm_bindgen(catch,js_namespace=["window","__TAURI__","core"])]
@@ -65,10 +69,13 @@ async fn work<T: serde::de::DeserializeOwned>(a: Input) -> Result<T, String> {
 type Sig<T> = RwSignal<T>;
 #[derive(Clone, Copy)]
 struct Ui {
+    updates: updates::Updates,
     toggle_actor: Sig<usize>,
     category: Sig<usize>,
     tab: Sig<usize>,
     prefs: Sig<Prefs>,
+    saved_prefs: Sig<Option<Prefs>>,
+    saving: Sig<bool>,
     options: Sig<Options>,
     cfg: Sig<Config>,
     models: Sig<Vec<(String, Vec<String>)>>,
@@ -91,20 +98,29 @@ impl Ui {
         })
     }
     fn save(self) {
-        let p = self.prefs.get_untracked();
+        let submitted = self.prefs.get_untracked();
+        if self.saving.get_untracked() || self.saved_prefs.with_untracked(|p| p.as_ref() == Some(&submitted)) {
+            return;
+        }
+        self.saving.set(true);
         spawn_local(async move {
             match work::<Prefs>(Input {
-                prefs: Some(p),
+                prefs: Some(submitted.clone()),
                 ..op("prefs")
             })
             .await
             {
                 Ok(p) => {
-                    self.prefs.set(p);
+                    // Keep edits made while the save was in flight.
+                    if self.prefs.with_untracked(|current| *current == submitted) {
+                        self.prefs.set(p.clone());
+                    }
+                    self.saved_prefs.set(Some(p));
                     notify("Настройки сохранены".into())
                 }
                 Err(e) => notify(e),
             }
+            self.saving.set(false);
         })
     }
     fn chrome(self, action: &'static str) {
@@ -156,9 +172,12 @@ impl Ui {
                     Ok(o) => {
                         cfg.set(o.active.clone());
                         options.set(o);
-                        self.go(0)
                     }
-                    Err(e) => notify(e),
+                    Err(e) => {
+                        cfg.set(options.get_untracked().active);
+                        models.set(vec![]);
+                        notify(e)
+                    }
                 }
             }
             busy.set(false)
@@ -196,9 +215,12 @@ fn App() -> impl IntoView {
     let listener = window_event_listener(leptos::ev::resize, move |_| resize());
     on_cleanup(move || listener.remove());
     let u = Ui {
+        updates: updates::Updates::start(),
         toggle_actor:sig(),category: sig(),
         tab: sig(),
         prefs: sig(),
+        saved_prefs: sig(),
+        saving: sig(),
         options: sig(),
         cfg: sig(),
         models: sig(),
@@ -223,7 +245,10 @@ fn App() -> impl IntoView {
     busy.set(true);
     spawn_local(async move {
         match work::<Prefs>(op("prefs")).await {
-            Ok(p) => prefs.set(p),
+            Ok(p) => {
+                u.saved_prefs.set(Some(p.clone()));
+                prefs.set(p);
+            }
             Err(e) => notify(e),
         }
         match call::<Options>("settings", Input::default()).await {
@@ -277,7 +302,7 @@ fn App() -> impl IntoView {
        <footer><span>"AI Mate"</span><div class="glass">
        <button title="Настройки модели" class:lit=move||options.with(|o|!o.active.name.is_empty()) on:click=move |_|u.ai_settings()><i>""</i>"ИИ"</button>
        <button title="Включить или отключить компаньона" class:lit=move||scene.with(|s|s.visible) on:click=move |_|u.toggle_actor.update(|n|*n+=1)><i>""</i>"Персонаж"</button>
-       </div><span>"v"{env!("CARGO_PKG_VERSION")}</span></footer>
+       </div><button title="Обновления" on:click=move |_|{u.category.set(5);u.go(4)}>{move||u.updates.footer()}</button></footer>
        }
 }
 fn main() {

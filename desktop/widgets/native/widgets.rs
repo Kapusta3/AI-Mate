@@ -1,23 +1,59 @@
 use super::*;
-fn money(v: f64, code: &str) -> String {
-    let currency = match code {
-        "USD" => "$",
-        "EUR" => "€",
-        "RUB" => "₽",
-        "GBP" => "£",
-        other => other,
+pub(super) fn market(b: Board, i: usize, expanded: bool) -> AnyView {
+    let slot = usize::from(i == 7);
+    let snapshot = move || {
+        b.data.with(|d| {
+            b.rates.with(|v| {
+                let pair = &d.layout.pairs[slot];
+                let codes = if expanded {
+                    v.as_object().map(|m| m.keys().collect::<Vec<_>>())
+                } else {
+                    None
+                };
+                serde_json::json!({"pair":pair.join("-"),"price":rate(v,pair),
+                    "quotes":d.quotes.get(&pair.join("-")),"codes":codes})
+                .to_string()
+            })
+        })
     };
-    let raw = format!("{v:.2}");
-    let (whole, frac) = raw.split_once('.').unwrap_or((&raw, "00"));
-    let mut out = String::new();
-    for (i, c) in whole.chars().enumerate() {
-        if i > 0 && (whole.len() - i) % 3 == 0 {
-            out.push(' ')
-        }
-        out.push(c)
+    if !expanded {
+        return view! {<mate-quote snapshot=snapshot></mate-quote>}.into_any();
     }
-    format!("{out},{frac} {currency}")
+    view!{
+        <mate-market snapshot=snapshot></mate-market>
+        <input type="hidden" class="pair-change" on:change=move|e|{
+            let value=event_target_value(&e);
+            if value=="refresh"{b.read(i,"refresh");return}
+            let Some((x,y))=value.split_once('-') else{return};
+            if x!=y && [x,y].iter().all(|s|(1..=12).contains(&s.len())&&s.bytes().all(|c|c.is_ascii_alphanumeric())){
+                b.change(|d|d.layout.pairs[slot]=[x.into(),y.into()]);
+                preload_chart(&value,false);
+                if b.rates.with_untracked(Value::is_null){b.read(i,"")}
+            }
+        }/>
+    }.into_any()
 }
+
+fn sky(code: &Value, day: &Value) -> impl IntoView {
+    let kind = match code.as_i64() {
+        Some(0) if day == 0 => "night",
+        Some(0) => "sun",
+        Some(1..=3) => "clouds",
+        Some(45..=48) => "fog",
+        Some(71..=77 | 85..=86) => "snow",
+        Some(95..) => "storm",
+        Some(_) => "rain",
+        None => "none",
+    };
+    view! {<aside class="weather-sky" data-sky=kind aria-hidden="true">
+        {(0..2).map(|_|view!{<svg viewBox="0 0 100 70"><path d="M25 62a18 18 0 0 1-3-36A27 27 0 0 1 74 22a20 20 0 0 1 0 40Z"/></svg>}).collect_view()}
+        {(0..if matches!(kind,"rain"|"snow"|"storm"|"night"){32}else{0}).map(|j|{
+            let style=format!("left:{}%;--delay:-{}ms;--speed:{};--alpha:{};",(j*41+5)%103,j*337,0.7+(j*17%11) as f32*0.07,0.15+(j*5%9) as f32*0.05);
+            view!{<u style=style></u>}
+        }).collect_view()}
+    </aside>}
+}
+
 fn today() -> String {
     let d = Date::new_0();
     format!(
@@ -46,7 +82,7 @@ fn tile(b: Board, i: usize) -> AnyView {
  1|2=>view!{
  <div class="agenda">{move||{
  let s=b.text(i);
- if s.is_empty(){view!{<div class="empty">{if i==1{view!{<svg class="tasks-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="7" width="30" height="36" rx="8"/><rect x="17" y="4" width="14" height="7" rx="3" fill="#454752"/><path d="m16 25 5 5 11-12"/></svg>}.into_any()}else{view!{<i>{GLYPHS[i]}</i>}.into_any()}}{if i==1{"В этом списке пусто — можно выдохнуть."}else{"Ничего не запланировано"}}</div>}.into_any()}
+ if s.is_empty(){view!{<div class="empty">{if i==1{view!{<svg class="tasks-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="7" width="30" height="36" rx="8"/><rect x="17" y="4" width="14" height="7" rx="3" fill="#454752"/><path d="m16 25 5 5 11-12"/></svg>}.into_any()}else{view!{<i>{BUILTINS[i].1}</i>}.into_any()}}{if i==1{"В этом списке пусто — можно выдохнуть."}else{"Ничего не запланировано"}}</div>}.into_any()}
  else if i==1{data.with(|d|d.tasks.iter().enumerate().filter(|(j,_)|d.groups[*j]==b.list.get()).map(|(j,(t,done))|{
  let text=t.clone();view!{<button class:checked=*done on:click=move|e|{e.stop_propagation();b.change(|d|d.tasks[j].1=!d.tasks[j].1)}>{if *done{"☑ "}else{"☐ "}}{text}</button>}
  }).collect_view()).into_any()}else{view!{<p>{s}</p>}.into_any()}
@@ -60,26 +96,18 @@ fn tile(b: Board, i: usize) -> AnyView {
  let caption=match label{
  "Пасмурно"=>"Сегодня пасмурно. Я пригляжу за небом.",
  "Ясно"=>"Небо ясное. Можно прогуляться.",
- "Дождь"=>"Сегодня дождь. Захвати зонт.",
- "Снег"=>"За окном снег. Одевайся теплее.",
+ "Дождь"|"Сильный дождь"=>"Сегодня дождь. Захвати зонт.",
+ "Снег"|"Сильный снег"=>"За окном снег. Одевайся теплее.",
  "Гроза"=>"Гремит гроза. Лучше остаться дома.",
  "Переменная облачность"=>"Облака то и дело закрывают небо.",
  "Туман"=>"На улице туман. Береги себя.",
  _ if v.is_null()=>"Определяю погоду…",_=>"Выберите город"
  };
- view!{<div><i>{if c["weather_code"]==3 && c["is_day"]==0{condition(&Value::from(2),&c["is_day"]).0}else{glyph}}</i>{deg(&c["temperature_2m"])}</div><em>{caption}</em>}
+ view!{{sky(&c["weather_code"],&c["is_day"])}<div><i>{if c["weather_code"]==3 && c["is_day"]==0{condition(&Value::from(2),&c["is_day"]).0}else{glyph}}</i>{deg(&c["temperature_2m"])}</div><em>{caption}</em>}
  })
  }}</div>}.into_any(),
- 5|7=>view!{<div class="money">{move||{
- let p=data.with(|d|d.layout.pairs[usize::from(i==7)].clone());
- let rate=b.rates.with(|v|{let value=|k:&String|v[k].as_str()?.parse::<f64>().ok();Some(value(&p[1])?/value(&p[0])?)});
- let last=data.with(|d|d.quotes.get(&p.join("-")).and_then(|q|q.iter().rev().find(|t|t.0<=now()-86400).map(|p|p.1)));
- let price=rate.map(|r|money(r,&p[1])).unwrap_or("—".into());
- let diff=rate.zip(last).filter(|(_,l)|*l>0.).map(|(r,l)|100.*(r/l-1.));
- let long=price.chars().count()>7;
- view!{<div class:long=long>{price}</div>
- <small class:down=diff.is_some_and(|x|x<0.)>{diff.map(|x|format!("{} {:.2}%",if x<0.{"▼"}else{"▲"},x.abs())).unwrap_or("За 24 ч · —".into())}</small>}
- }}</div>}.into_any(),
+ 5|7=>market(b,i,false),
+ _ if i>=BUILTINS.len()=>view!{<widget-view name=b.key(i)></widget-view>}.into_any(),
  6=>view!{<div class="computer">
  <div hidden=move||data.with(|d|d.sensors[0])>{move||reading(b,"cpu","%")}<small>" ЦП"</small></div>
  <em>{move||b.stats.with(|s|match s["cpu"].as_u64(){Some(80..)=>"Компьютер занят — запущено что-то тяжёлое.",Some(60..)=>"Есть нагрузка, но пока справляемся.",Some(_)=>"Работаем в спокойном темпе.",None=>"Собираю показатели…"})}</em>
@@ -119,8 +147,8 @@ pub(super) fn city(b: Board) -> String {
         .with(|v| v["city"].as_str().map(str::to_owned))
         .unwrap_or_else(|| {
             let name = b.data.with(|d| d.city.clone());
-            if name.is_empty() {
-                "Геолокация".into()
+            if name.is_empty() || b.data.with(|d| d.city_id == 0) {
+                "Выбрать город".into()
             } else {
                 name
             }
@@ -135,9 +163,9 @@ fn condition(code: &Value, day: &Value) -> (impl IntoView, &'static str) {
         Some(1..=2)=>("M10 10a5 5 0 1 1 8 5M15 1v2m8 6h-2M9 3l1 1m10 0 1-1M5 21a3 3 0 1 1 1-6 4 4 0 0 1 8 0 3 3 0 0 1 0 6Z","Переменная облачность"),
         Some(3)=>(cloud,"Пасмурно"),
         Some(45..=48)=>("M3 8h14M6 12h15M3 16h14M7 20h12","Туман"),
-        Some(71..=77|85..=86)=>("M8 19v.5m4 2v.5m4-3v.5M12 16v.5","Снег"),
+        Some(71..=77|85..=86)=>("M8 19v.5m4 2v.5m4-3v.5M12 16v.5",if matches!(code.as_i64(),Some(75|86)){"Сильный снег"}else{"Снег"}),
         Some(95..)=>("M13 13l-4 5h5l-3 5","Гроза"),
-        Some(_)=>("M9 16l-2 4m6-2-2 4m6-6-2 4","Дождь"),
+        Some(_)=>("M9 16l-2 4m6-2-2 4m6-6-2 4",if matches!(code.as_i64(),Some(65|67|82)){"Сильный дождь"}else{"Дождь"}),
         None=>("","—")
     };
     let base = match code.as_i64() {
@@ -189,7 +217,7 @@ pub(super) fn forecast(b: Board) -> AnyView {
         let max=(0..8).filter_map(|j|high[j].as_f64()).fold(f64::NEG_INFINITY,f64::max);
         let pos=|n:&Value| ((n.as_f64().unwrap_or(min)-min)/(max-min).max(1.)*100.).clamp(0.,100.);
         view!{<div class="outlook">
-        <div class="current"><small hidden=step==0>{if day==1{"Завтра, "}else{"Сегодня, "}}{time(&h["time"][hour+step])}</small><div><i>{icon}</i>{deg(&c["temperature_2m"])}</div>
+        <div class="current">{sky(&c["weather_code"],&c["is_day"])}<small hidden=step==0>{if day==1{"Завтра, "}else{"Сегодня, "}}{time(&h["time"][hour+step])}</small><div><i>{icon}</i>{deg(&c["temperature_2m"])}</div>
         <strong>{label}</strong><small>"Ощущается как "{deg(&c["apparent_temperature"])}" · "{deg(&low[day])}"…"{deg(&high[day])}</small>
         <span>"≋　Ветер"<b>{format!("{} км/ч {wind}",c["wind_speed_10m"])}</b></span>
         <span>"◯　Влажность"<b>{format!("{} %",c["relative_humidity_2m"])}</b></span>

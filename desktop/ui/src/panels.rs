@@ -15,6 +15,18 @@ pub fn Connections() -> impl IntoView {
     let local = sig::<std::collections::BTreeMap<(String,String), Catalog>>();
     let generation = sig::<usize>();
     let searching = sig::<usize>();
+    let pending_provider = sig::<bool>();
+    let choose_only = move || {
+        if pending_provider.get_untracked() && models.with_untracked(|v|v.len()==1) {
+            let id=models.get_untracked()[0].0.clone();
+            cfg.update(|c|{c.model=id;c.effort.clear()});
+            pending_provider.set(false);
+            connect(false);
+        }
+    };
+    Effect::new(move |_| {
+        if pending_provider.get() && models.with(|v|v.len()==1) && !busy.get() { choose_only() }
+    });
     let detect = move || {
         generation.update(|n| *n += 1);
         let scan = generation.get_untracked();
@@ -37,6 +49,7 @@ pub fn Connections() -> impl IntoView {
                 searching.update(|n| *n -= 1);
                 if cfg.with_untracked(|c| c.name == key.0 && c.url == key.1) {
                     models.set(result.as_ref().cloned().unwrap_or_default());
+
                 }
                 if let Ok(list) = result {
                     local.update(|all| { all.insert(key, list); });
@@ -44,8 +57,9 @@ pub fn Connections() -> impl IntoView {
             });
         }
     };
+    let ready=Memo::new(move |_| !options.with(|o|o.profiles.is_empty()));
     Effect::new(move |_| {
-        if u.tab.get() == 4 && u.category.get() == 2 && options.with(|o| !o.profiles.is_empty()) {
+        if u.tab.get() == 4 && u.category.get() == 2 && ready.get() {
             detect();
         }
     });
@@ -61,57 +75,63 @@ pub fn Connections() -> impl IntoView {
         values
     };
     let position=move||steps().iter().position(|v|*v==cfg.get().effort).unwrap_or_default();
-    let model=move||chat::pretty(&cfg.get().model);
-    let effort=move||chat::effort_label(&cfg.get().effort);
-    view! {<fieldset id="model" class="glass" disabled=busy><h3>"Модель"</h3>
-        <div class="row"><small aria-live="polite">{move || if searching.get() > 0 {
-            "Поиск локальных моделей…".to_string()
-        } else if local.with(|all| all.is_empty()) {
-            "Локальные серверы не найдены".to_string()
-        } else { format!("Локальных моделей: {}", local.with(|all| all.values().map(Vec::len).sum::<usize>())) }}</small>
-        <button on:click=move |_|detect()>"Найти модели"</button></div>
-        <label>"Профили"</label>
-        <div class="profiles">{move ||options.get().profiles.into_iter().map(|p|{
-        let name=p.name.clone();let selected=name.clone();
-        let key=(name.clone(),p.url.clone());
-        let lookup=key.clone();
-        view!{<button class:active=move||cfg.get().name==selected on:click=move |_|{
-            cfg.set(p.clone());
-            models.set(local.with_untracked(|all|all.get(&lookup).cloned().unwrap_or_default()))
-        }>{name}{move||local.with(|all|all.get(&key).map(|v|format!(" · {}",v.len())))}</button>}
-        }).collect_view()}</div>
-        <label hidden=move||cfg.get().codex||models.with(Vec::is_empty)>"Доступные модели"
+    view! {<fieldset id="model" class="glass" disabled=busy>
+        <h3><i>""</i>"Провайдер и модель"</h3>
+        <label>"Провайдер ИИ"
+        <select on:change=move |e|{
+            let name=event_target_value(&e);
+            if let Some(p)=options.get_untracked().profiles.into_iter().find(|p|p.name==name){
+                let key=(p.name.clone(),p.url.clone());
+                let needs_model=!p.codex && p.model.is_empty();
+                pending_provider.set(needs_model);
+                cfg.set(p);
+                models.set(local.with_untracked(|all|all.get(&key).cloned().unwrap_or_default()));
+                if !needs_model {connect(false)}
+            }
+        }>
+        {move||options.get().profiles.into_iter().map(|p|{
+            let name=p.name;let selected=name.clone();
+            view!{<option value=name.clone() prop:selected=move||cfg.with(|c|c.name==selected)>{name.clone()}</option>}
+        }).collect_view()}</select></label>
+        <label>"Модель"
         <select on:change=move|e|{
             let id=event_target_value(&e);
-            if !id.is_empty(){cfg.update(|c|{c.model=id;c.effort.clear()})}
+            pending_provider.set(false);
+            cfg.update(|c|{c.model=id;c.effort.clear()});
+            connect(false)
         }>
-        <option value="" disabled prop:selected=move||cfg.with(|c|!models.with(|v|v.iter().any(|m|m.0==c.model)))>"Выберите модель"</option>
+        <option value="" disabled=move||!cfg.get().codex prop:selected=move||cfg.get().model.is_empty()>
+        {move||if cfg.get().codex{"Автоматически"}else{"Выберите модель"}}</option>
+        {move||{
+            let id=cfg.get().model;
+            (!id.is_empty() && !models.with(|v|v.iter().any(|m|m.0==id))).then(||view!{<option value=id.clone() selected>{id.clone()}</option>})
+        }}
         {move||models.get().into_iter().map(|(id,_)|{
             let current=id.clone();
             view!{<option value=id prop:selected=move||cfg.with(|c|c.model==current)>{id.clone()}</option>}
         }).collect_view()}</select></label>
-        <label>"Название профиля"<input prop:value=move ||cfg.get().name on:input=move |e|cfg.update(|c|c.name=event_target_value(&e))/></label>
-        <div hidden=move ||cfg.get().codex>
-        <label>"Адрес API"<input placeholder="https://…/v1" prop:value=move ||cfg.get().url on:input=move |e|{
-        cfg.update(|c|{c.url=event_target_value(&e);c.key.clear();c.remember=false});models.set(vec![])
-        } on:change=move |_|detect()/></label>
-        <label>"Ключ API"<input type="password" autocomplete="off" placeholder=move ||if cfg.get().remember{"Сохранён · введите для замены"}else{"Если требуется"} prop:value=move ||cfg.get().key on:input=move |e|cfg.update(|c|c.key=event_target_value(&e))/></label>
-        <label><input type="checkbox" prop:checked=move ||cfg.get().remember on:change=move |e|cfg.update(|c|c.remember=event_target_checked(&e))/>" Сохранить ключ с помощью Windows DPAPI"</label>
-        </div>
-        <small hidden=move ||!cfg.get().codex>"Используется вход в ChatGPT через Codex CLI."</small>
-    <div class="row config-picker"><strong>"Модель и мышление"</strong>
-    <details class="thinking"><summary>{model}<span>{effort}</span>" ⌄"</summary>
-    <div class="efforts"><details class="models"><summary><i>""</i>{model}<span>{effort}</span>" ›"</summary>
-    <div class="choices"><button on:click=move |_|connect(true)>"Обновить модели"</button>
-    {move||{let mut ids=models.get().into_iter().map(|m|m.0).collect::<Vec<_>>();if cfg.get().codex{ids.insert(0,String::new())}
-    ids.into_iter().map(|id|{let label=chat::pretty(&id);let current=id.clone();view!{<button class:active=move||cfg.get().model==current on:click=move |_|cfg.update(|c|{c.model=id.clone();c.effort.clear()})>{label}</button>}}).collect_view()}}
-    <hr/>{move||steps().into_iter().map(|value|{let label=chat::effort_label(&value);let current=value.clone();view!{<button class:active=move||cfg.get().effort==current on:click=move |_|cfg.update(|c|c.effort=value.clone())>{label}</button>}}).collect_view()}</div></details>
+        <div class="row catalog-actions"><small>{move||if searching.get()>0 {"Поиск моделей…"}else if pending_provider.get() {"Выберите модель или введите ID"}else{"Выбор применяется автоматически"}}</small>
+        <button on:click=move |_|connect(true)><i>""</i>"Обновить список"</button></div>
+        <label hidden=move||cfg.get().codex>"ID модели"<input placeholder="Введите ID вручную" prop:value=move ||cfg.get().model on:change=move |e|{
+            let id=event_target_value(&e);
+            if !id.trim().is_empty(){pending_provider.set(false);cfg.update(|c|{c.model=id;c.effort.clear()});connect(false)}
+        }/></label>
+        <div hidden=move||steps().len()<2>"Глубина рассуждения · "{move||chat::effort_label(&cfg.get().effort)}
     <div class="track" hidden=move||steps().len()<2 style=move||format!("--index:{}",position() as f32/steps().len().saturating_sub(1).max(1) as f32)>
     <div class="dots">{move||steps().into_iter().map(|v|view!{<b title=chat::effort_label(&v)></b>}).collect_view()}</div>
     <input type="range" aria-label="Глубина рассуждения" min="0" max=move||steps().len().saturating_sub(1).to_string() step="1" prop:value=move||position().to_string()
-    on:input=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){cfg.update(|c|c.effort=v.clone())}}/>
-    </div></div></details></div>
-    <label hidden=move||cfg.get().codex>"ID модели"<input list="catalog" placeholder="Введите ID или выберите из каталога" prop:value=move ||cfg.get().model on:input=move |e|cfg.update(|c|c.model=event_target_value(&e))/></label>
+    on:input=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){cfg.update(|c|c.effort=v.clone())}} on:change=move |_|connect(false)/>
+    </div></div>
+    <details class="advanced"><summary>"Настройки подключения"</summary>
+    <label>"Название профиля"<input prop:value=move ||cfg.get().name on:input=move |e|cfg.update(|c|c.name=event_target_value(&e))/></label>
+    <div hidden=move||cfg.get().codex>
+        <label>"Адрес API"<input placeholder="https://…/v1" prop:value=move ||cfg.get().url on:input=move |e|{
+        pending_provider.set(false);cfg.update(|c|{c.url=event_target_value(&e);c.key.clear();c.remember=false});models.set(vec![])
+        } on:change=move |_|detect()/></label>
+        <label>"Ключ API"<input type="password" autocomplete="off" placeholder=move ||if cfg.get().remember{"Сохранён · введите для замены"}else{"Если требуется"} prop:value=move ||cfg.get().key on:input=move |e|cfg.update(|c|c.key=event_target_value(&e))/></label>
+        <label><input type="checkbox" prop:checked=move ||cfg.get().remember on:change=move |e|cfg.update(|c|c.remember=event_target_checked(&e))/>" Сохранить ключ с помощью Windows DPAPI"</label>
+    </div>
+    <small hidden=move ||!cfg.get().codex>"Используется вход в ChatGPT через Codex CLI."</small>
     <datalist id="catalog">{move ||models.get().into_iter().map(|m|view!{<option value=m.0></option>}).collect_view()}</datalist>
     <div hidden=move||cfg.get().codex>
     <label>"Temperature · "{move||cfg.get().temperature.map(|v|format!("{:.1}",v as f32/10.)).unwrap_or("Авто".into())}
@@ -120,13 +140,13 @@ pub fn Connections() -> impl IntoView {
     <input type="range" min="1" max="100" prop:value=move||cfg.get().top_p.unwrap_or(100).to_string() on:input=move|e|cfg.update(|p|p.top_p=event_target_value(&e).parse().ok())/></label>
     <button on:click=move |_|cfg.update(|p|{p.temperature=None;p.top_p=None})>"По умолчанию"</button></div>
     <details class="advanced" prop:open=move||ui_prefs.get().general.expanded><summary>"Расширенные настройки"</summary><label>"Резервная модель"<input list="catalog" placeholder="Не использовать" prop:value=move||cfg.get().fallback on:input=move|e|cfg.update(|p|p.fallback=event_target_value(&e))/></label></details>
-    <div class="profiles"><button on:click=move |_|connect(true)>"Проверить и загрузить модели"</button>
-        <button class="primary" on:click=move |_|connect(false)>"Применить"</button>
+    <div class="profiles">
+        <button class="primary" on:click=move |_|connect(false)>"Сохранить профиль"</button>
     <button on:click=move |_|{let config=cfg.get_untracked();spawn_local(async move{if mate_dialog(&format!("Удалить профиль «{}» и сохранённый ключ?",config.name),"","delete").await.is_string(){
      match call::<Options>("forget",Input{config,..Default::default()}).await{
-     Ok(o)=>{cfg.set(o.active.clone());options.set(o);models.set(vec![])},Err(e)=>notify(e)
+     Ok(o)=>{pending_provider.set(false);cfg.set(o.active.clone());options.set(o);models.set(vec![])},Err(e)=>notify(e)
      }}})
-    }>"Удалить профиль"</button></div>
+    }>"Удалить профиль"</button></div></details>
         </fieldset>}
 }
 #[component]
@@ -158,16 +178,19 @@ pub fn Settings() -> impl IntoView {
     let u = ui();
     let Ui { tab, prefs: p, .. } = u;
     let cat = u.category;
+    let changed = Memo::new(move |_| {
+        u.saved_prefs.with(|saved| saved.as_ref().is_some_and(|s| p.with(|current| current != s)))
+    });
     let search = sig::<String>();
     let names=["Общее","Внешний вид","ИИ","Персонаж","Оверлей и виджеты","О приложении","Конфиденциальность"];
     let groups:[&[(&str,&str)];7]=[
         &[("language","Язык и интерфейс"),("startup","Запуск и система"),("browser","Браузер и приложения"),("discord","Discord")],
         &[("personal","Фон"),("font","Размер текста")],
-        &[("model","Модель"),("personality","Личность"),("abilities","Возможности"),("memory","Агенты и память")],
+        &[("model","Провайдер и модель"),("personality","Личность"),("abilities","Возможности"),("memory","Агенты и память")],
         &[("characters","Персонажи"),("animation","Анимации"),("look","Облик"),("behavior","Поведение"),("onscreen","На экране"),("extra","Дополнительно")],
         &[],&[],&[]
     ];
-    let keywords=["Автозапуск Windows закрытие трей","фото градиент масштаб","профили провайдеры подключения инструкция","VRM компаньон редактор","рабочий стол","Версия выход","приватность история"];
+    let keywords=["Автозапуск Windows закрытие трей","фото градиент масштаб","профили провайдеры подключения инструкция","VRM компаньон редактор","рабочий стол","Версия выход обновления автообновление","приватность история"];
     view! {
     <section class="settings" hidden=move||tab.get()!=4>
     <aside class="glass"><input placeholder="Поиск настроек…" on:input=move|e|search.set(event_target_value(&e))/>
@@ -205,8 +228,11 @@ pub fn Settings() -> impl IntoView {
     <div class="card glass" hidden=move||cat.get()!=4><h3>"Виджеты рабочего стола"</h3><button class="pill" on:click=move |_|u.go(1)>"Открыть рабочий стол"</button>
     <button class="pill" on:click=move |_|cat.set(3)>"Настроить компаньона"</button></div>
     <div class="card glass" hidden=move||cat.get()!=6><h3>"Данные на устройстве"</h3><p>"История хранится на этом ПК. Для прогноза по геолокации округлённые координаты передаются Open-Meteo и BigDataCloud. В виджете погоды можно указать город вручную."</p><button class="pill" on:click=move |_|u.go(5)>"Открыть память"</button></div>
-    <div class="card glass" hidden=move||cat.get()!=5><h3>"AI Mate · Tauri"</h3><p>"Версия "{env!("CARGO_PKG_VERSION")}</p></div>
-    <div class="row"><button id="save-preferences" class="primary" on:click=move |_|u.save()>"Сохранить"</button></div>
+    <updates::UpdateCard/>
+    <div class="row" hidden=move||cat.get()==5 || !changed.get()>
+        <button id="save-preferences" class="primary" disabled=move||u.saving.get() || !changed.get()
+            on:click=move |_|u.save()>"Сохранить"</button>
+    </div>
     </div></section>}
 }
 #[component]

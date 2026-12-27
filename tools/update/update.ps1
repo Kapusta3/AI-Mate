@@ -12,17 +12,36 @@ $install = $false
 function Download-Asset($tag, $file, $seconds) {
     $path = if ($tag) { "download/$tag" } else { 'latest/download' }
     $url = "https://github.com/$repo/releases/$path/$file"
-    & "$env:SystemRoot\System32\curl.exe" -q --fail --silent --location --proto '=https' --connect-timeout 5 --max-time $seconds --output "$stage\$file" $url
-    if ($LASTEXITCODE) { throw "Cannot fetch $file (curl $LASTEXITCODE)" }
+    $target = "$stage\$file"
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = "$env:SystemRoot\System32\curl.exe"
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.Arguments = '-q --fail --silent --location --proto =https --connect-timeout 5 --max-time {0} --output "{1}" "{2}"' -f $seconds,$target,$url
+    $curl = [Diagnostics.Process]::Start($info)
+    try {
+        while (!$curl.WaitForExit(350)) {
+            if ($parent.HasExited) { $curl.Kill(); $curl.WaitForExit(); throw 'Client closed' }
+            if ($tag -and (Test-Path -LiteralPath $target)) {
+                $count = (Get-Item -LiteralPath $target).Length
+                [Console]::WriteLine("DOWNLOAD $version $count $size")
+            }
+        }
+        if ($curl.ExitCode) { throw "Cannot fetch $file (curl $($curl.ExitCode))" }
+    } finally { $curl.Dispose() }
 
 }
 
 function Preserve-Data {
-    foreach ($path in 'assets','VRM-editor\assets','VRM-editor\mods') {
+    foreach ($path in 'assets','desktop\background','desktop\widgets\custom','VRM-editor\assets','VRM-editor\mods') {
         if (Test-Path -LiteralPath "$root\$path") {
             & "$env:SystemRoot\System32\robocopy.exe" "$root\$path" "$next\$path" /E /XJ /R:0 /W:0 /IS /IT > $null
             if ($LASTEXITCODE -ge 8) { throw "Cannot preserve $path" }
         }
+    }
+    if (Test-Path -LiteralPath "$root\assets\background") {
+        & "$env:SystemRoot\System32\robocopy.exe" "$root\assets\background" "$next\desktop\background" /E /XJ /R:0 /W:0 /XC /XN /XO > $null
+        if ($LASTEXITCODE -ge 8) { throw 'Cannot migrate backgrounds' }
     }
     foreach ($name in 'scene.json','config.json','engine.json','editor-settings.json') {
         if (Test-Path -LiteralPath "$root\VRM-editor\$name") {
@@ -37,7 +56,8 @@ try {
     Download-Asset '' latest.json 6
     $manifest = Get-Content -Raw -LiteralPath "$stage\latest.json" | ConvertFrom-Json
     $version = $manifest.version
-    if ($version -notmatch '^\d+\.\d+\.\d+$' -or [version]$version -le $Current) { return }
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+    if ([version]$version -le $Current) { [Console]::WriteLine('CURRENT'); return }
     $hash = $manifest.sha256
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
     $rsa.FromXmlString([IO.File]::ReadAllText("$root\public.xml"))
@@ -46,12 +66,17 @@ try {
         throw 'Invalid release signature'
     }
     $file = 'AI-Mate-Windows-x64.zip'
+    $size = [long]$manifest.size
+    [Console]::WriteLine("DOWNLOAD $version 0 $size")
     Download-Asset "v$version" $file 300
+    [Console]::WriteLine("VERIFY $version")
     if ((Get-FileHash -LiteralPath "$stage\$file").Hash -ne $hash) { throw 'Invalid archive hash' }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory("$stage\$file", $stage)
     if (!(Test-Path -LiteralPath "$next\mate-desktop.exe")) { throw 'Incomplete release' }
-    if (Get-Process -Name ai-mate -ErrorAction SilentlyContinue | Where-Object Path -eq "$root\VRM-editor\ai-mate.exe") { return }
+    [Console]::WriteLine("READY $version")
+    if ([Console]::ReadLine() -cne 'INSTALL') { return }
+    if (Get-Process -Name ai-mate -ErrorAction SilentlyContinue | Where-Object Path -eq "$root\VRM-editor\ai-mate.exe") { [Console]::WriteLine("EDITOR"); return }
     Preserve-Data
     $reply = '{"method":"status"}' | & "$next\mate-desktop.exe" --core | Out-String
     if ($LASTEXITCODE -or ($reply | ConvertFrom-Json).result -ne 'ready') { throw 'Core check failed' }
@@ -79,4 +104,3 @@ try {
     }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
-

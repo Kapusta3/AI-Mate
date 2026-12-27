@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Package')]
 param(
     [Parameter(ParameterSetName='Package')][switch]$DebugClient,
+    [Parameter(ParameterSetName='Package')][string]$OutputDirectory,
     [Parameter(ParameterSetName='Development')][switch]$Development
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,7 @@ if ($Development) {
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$dist = Join-Path $PSScriptRoot 'dist'
+$dist = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot 'dist' }
 $stage = Join-Path $dist ([guid]::NewGuid().ToString('N'))
 $package = Join-Path $stage 'AI Mate'
 $engine = Join-Path $package 'VRM-editor'
@@ -35,8 +36,29 @@ try {
         @{repository=$env:GITHUB_REPOSITORY} | ConvertTo-Json | Set-Content "$package\channel.json" -Encoding ascii
     }
     New-Item -ItemType Directory -Path "$package\assets" -Force | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot\assets\background" -Destination "$package\assets" -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse
+    # Keep the source tree usable without shipping build caches, credentials or test profiles.
+    foreach ($dir in 'core','desktop\src','desktop\ui\src','desktop\icons','desktop\background','desktop\widgets\native','VRM-editor\native') {
+        $target = Join-Path $package $dir
+        New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $dir) -Destination $target -Recurse
+    }
+    foreach ($dir in 'desktop','desktop\ui','VRM-editor') {
+        foreach ($file in 'Cargo.toml','Cargo.lock') {
+            Copy-Item -LiteralPath "$PSScriptRoot\$dir\$file" -Destination "$package\$dir"
+        }
+    }
+    Get-ChildItem -LiteralPath "$desktop\ui" -File | Where-Object Extension -In '.html','.js','.css','.svg' |
+        Copy-Item -Destination "$package\desktop\ui"
+    Get-ChildItem -LiteralPath "$desktop\widgets" -File | Where-Object Extension -In '.js','.md' |
+        Copy-Item -Destination "$package\desktop\widgets"
+    New-Item -ItemType Directory -Path "$package\desktop\widgets\custom" -Force | Out-Null
+    foreach ($file in 'README.md','desktop\build.rs','desktop\app.manifest','desktop\tauri.conf.json','VRM-editor\build.rs','VRM-editor\windows.rc','VRM-editor\README.md','VRM-editor\start-hidden.vbs') {
+        Copy-Item -LiteralPath "$PSScriptRoot\$file" -Destination "$package\$file"
+    }
+    foreach ($file in 'desktop\widgets\ss14.js','desktop\widgets\native\widgets.js','desktop\ui\index.html','core\lib.rs','VRM-editor\native\main.rs') {
+        if (!(Test-Path -LiteralPath "$package\$file")) { throw "Missing application source: $file" }
+    }
     foreach ($item in 'mate-desktop.exe', 'WebView2Loader.dll') {
         Copy-Item -LiteralPath (Join-Path $bin $item) -Destination $package
     }

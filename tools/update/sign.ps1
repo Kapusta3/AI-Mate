@@ -10,5 +10,5 @@ $rsa.FromXmlString($env:RELEASE_KEY)
 if ($rsa.ToXmlString($false) -cne (Get-Content tools/update/public.xml -Raw).Trim()) { throw 'Unexpected signing key' }
 $bytes = [Text.Encoding]::UTF8.GetBytes("$env:GITHUB_REPOSITORY|$version|$hash")
 $sig = $rsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-@{ version=$version; sha256=$hash; signature=[Convert]::ToBase64String($sig) } |
+@{ version=$version; size=(Get-Item dist/AI-Mate-Windows-x64.zip).Length; sha256=$hash; signature=[Convert]::ToBase64String($sig) } |
     ConvertTo-Json | Set-Content dist/latest.json -Encoding ascii

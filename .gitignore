@@ -10,3 +10,5 @@
 *.pfx
 *.key
 *.pem
+
+/desktop/widgets/custom/

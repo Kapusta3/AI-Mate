@@ -36,14 +36,17 @@ pub struct Page {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Layout {
-    pub tiles: [[i32; 4]; 12],
-    pub more: [bool; 5],
+    pub tiles: Vec<[i32; 4]>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    pub more: Vec<bool>,
     pub pairs: [[String; 2]; 2],
 }
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            tiles: [
+            extensions: vec![],
+            tiles: vec![
                 [0, 0, 4, 4],
                 [4, 0, 4, 4],
                 [8, 0, 3, 3],
@@ -57,7 +60,7 @@ impl Default for Layout {
                 [0, 9, 6, 5],
                 [6, 9, 3, 2],
             ],
-            more: [false; 5],
+            more: vec![false; 5],
             pairs: [["USD".into(), "EUR".into()], ["BTC".into(), "USD".into()]],
         }
     }
@@ -80,10 +83,11 @@ pub struct Data {
     pub events: Vec<(String, String)>,
     pub alarms: Vec<(i64, String)>,
     pub city: String,
+    pub city_id: i64,
     pub hidden: [bool; 7],
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct General {
     pub week: String,
@@ -100,7 +104,7 @@ pub struct General {
     pub no_context: bool,
     pub block_files: bool,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Prefs {
     pub general: General,
