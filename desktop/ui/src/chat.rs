@@ -151,13 +151,19 @@ pub fn Chat() -> impl IntoView {
             };
             match result {
                 Ok(p) => {
+                    if let Some(message) = &p.memory_notice {
+                        notify(message.clone());
+                        if let Ok(event) = web_sys::Event::new("memory-changed") {
+                            let _ = window().dispatch_event(&event);
+                        }
+                    }
                     if action != "rename" {
                         draft.set(p.draft.clone());
                         files.set(vec![]);
                         cut.set(None)
                     }
                     page.set(p);
-                    history.set(false);
+                    if !u.wide.get_untracked() {history.set(false);}
                     focus()
                 }
                 Err(e) => notify(e),
@@ -190,10 +196,10 @@ pub fn Chat() -> impl IntoView {
     };
     let catalog = sig::<Vec<(String, Vec<String>)>>();
     let fetching = sig::<bool>();
+    let request = sig::<usize>();
     let load_models = move || {
-        if fetching.get_untracked() {
-            return;
-        }
+        request.update(|n| *n += 1);
+        let current = request.get_untracked();
         let config = options.get_untracked().active;
         if config.name.is_empty() {
             return;
@@ -208,6 +214,7 @@ pub fn Chat() -> impl IntoView {
                 },
             )
             .await;
+            if request.get_untracked() != current { return }
             if options
                 .with_untracked(|o| o.active.name == config.name && o.active.url == config.url)
             {
@@ -302,7 +309,7 @@ pub fn Chat() -> impl IntoView {
         load(0, "open", String::new())
     };
     let copy = move |text| u.run(Input { text, ..op("copy") });
-    let win = || web_sys::window().unwrap();
+
     let editing = move || cut.get().is_some();
     view! {
     <div class="chat screen" hidden=move||tab.get()!=0||u.dots.get() class:home=move||welcome.get()
@@ -316,12 +323,12 @@ pub fn Chat() -> impl IntoView {
     <button disabled=busy class:active=move||page.with(|p|p.id==id) on:click=move |_|load(id,"open",String::new())>{name}</button>}).collect_view())}}</div>
     <button disabled=busy on:click=move |_|load(page.with_untracked(|p|p.id),"open",String::new())>"Обновить историю"</button>
     </aside>
-    <div class="conversation" on:click=move |_|history.set(false)>
+    <div class="conversation" on:click=move |_|if !u.wide.get_untracked(){history.set(false)}>
     <div class="hello" hidden=move||!welcome.get()><h1>"твоя "{move||prefs.with(|p|p.name.clone())}</h1><div>{greeting}</div></div>
     <div class="thread" hidden=move||welcome.get() style:font-size=move||format!("{}px",16+prefs.with(|p|p.scale.clamp(-3,8)))>
     <div class="row topic"><strong>{title}</strong><div>
-    <button title="Переименовать" disabled=busy on:click=move |_|{if let Ok(Some(t))=win().prompt_with_message_and_default("Название чата",&title()){load(page.with_untracked(|p|p.id),"rename",t)}}><i>""</i></button>
-    <button title="Удалить чат" disabled=busy on:click=move |_|{if win().confirm_with_message("Удалить этот диалог?").unwrap_or(false){load(page.with_untracked(|p|p.id),"delete",String::new())}}><i>""</i></button></div></div>
+    <button title="Переименовать" disabled=busy on:click=move |_|{let id=page.with_untracked(|p|p.id);let name=title();spawn_local(async move{if let Some(t)=mate_dialog("Название чата",&name,"rename").await.as_string(){load(id,"rename",t)}})}><i>""</i></button>
+    <button title="Удалить чат" disabled=busy on:click=move |_|{let id=page.with_untracked(|p|p.id);spawn_local(async move{if mate_dialog("Удалить этот диалог?","","delete").await.is_string(){load(id,"delete",String::new())}})}><i>""</i></button></div></div>
     {move||page.with(|p|p.turns.iter().cloned().enumerate().map(|(n,(q,a))|{
     let mut thumbs=p.previews.get(n).cloned().unwrap_or_default();
     let mut q=q;
@@ -384,7 +391,7 @@ pub fn Chat() -> impl IntoView {
     on:change=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){select(false,v.clone())}preview.set(None)}/>
     </div></div></details>
     <button class="send" title="Отправить" hidden=pending disabled=move||busy.get()||(draft.with(|s|s.trim().is_empty())&&files.with(Vec::is_empty)) on:click=move |_|submit()><i>""</i></button>
-    <button hidden=move||!pending.get() on:click=move |_|spawn_local(async{let _=call::<()>("stop",Input::default()).await;})>"■ Стоп"</button></div>
+    <button class="stop" title="Остановить ответ" aria-label="Остановить ответ" hidden=move||!pending.get() on:click=move |_|spawn_local(async{let _=call::<()>("stop",Input::default()).await;})></button></div>
     </div>
     <div class="modes glass" hidden=move||!welcome.get()><button class="active" on:click=move |_|focus()><i>""</i>"Чат"</button><button on:click=move |_|u.go(6)><i>""</i>"Инструменты"</button></div>
     </div></div>

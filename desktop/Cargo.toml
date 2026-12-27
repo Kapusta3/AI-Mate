@@ -1,6 +1,6 @@
 [package]
 name = "mate-desktop"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [lib]
@@ -19,6 +19,13 @@ path = "../tests/lifecycle.rs"
 tauri-build = "2"
 
 [dependencies]
+rust-stemmers = '1'
+flate2 = '1'
+crc32fast = "1"
+petgraph = { version = "0.8", default-features = false, features = ["std"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rmp-serde = "1"
+rfd = { version = "0.15", default-features = false }
 libloading = "0.9"
 tauri = { version = "2", features = ["custom-protocol","unstable"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

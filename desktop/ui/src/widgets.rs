@@ -46,12 +46,12 @@ fn tile(b: Board, i: usize) -> AnyView {
  1|2=>view!{
  <div class="agenda">{move||{
  let s=b.text(i);
- if s.is_empty(){view!{<div class="empty"><i>{GLYPHS[i]}</i>{if i==1{"В этом списке пусто — можно выдохнуть."}else{"Ничего не запланировано"}}</div>}.into_any()}
+ if s.is_empty(){view!{<div class="empty">{if i==1{view!{<svg class="tasks-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="7" width="30" height="36" rx="8"/><rect x="17" y="4" width="14" height="7" rx="3" fill="#454752"/><path d="m16 25 5 5 11-12"/></svg>}.into_any()}else{view!{<i>{GLYPHS[i]}</i>}.into_any()}}{if i==1{"В этом списке пусто — можно выдохнуть."}else{"Ничего не запланировано"}}</div>}.into_any()}
  else if i==1{data.with(|d|d.tasks.iter().enumerate().filter(|(j,_)|d.groups[*j]==b.list.get()).map(|(j,(t,done))|{
  let text=t.clone();view!{<button class:checked=*done on:click=move|e|{e.stop_propagation();b.change(|d|d.tasks[j].1=!d.tasks[j].1)}>{if *done{"☑ "}else{"☐ "}}{text}</button>}
  }).collect_view()).into_any()}else{view!{<p>{s}</p>}.into_any()}
  }}</div>
- <em hidden=move||!b.text(i).is_empty()>{if i==1{"Список пуст — можно выдохнуть."}else{"Сегодня без событий. Отдых — тоже план."}}</em>
+ <em hidden=move||i==1||!b.text(i).is_empty()>"Сегодня без событий. Отдых — тоже план."</em>
  }.into_any(),
  3=>view!{<div class="alarm-preview">{move||{let s=b.text(3);if s.is_empty(){"Напоминаний пока нет — я наготове.".into()}else{s}}}</div>}.into_any(),
  4=>view!{<div class="weather">{move||{
@@ -93,6 +93,7 @@ fn tile(b: Board, i: usize) -> AnyView {
  if !off[3]{if let Some(v)=s["vram"].as_u64(){info.push(format!("VRAM  {v} МБ"))}if let Some(n)=s["fan"].as_u64(){info.push(format!("Кулер  {n}%"))}}
  info.join(" · ")
  })}</small></div>}.into_any(),
+ 10=>mail::tile().into_any(),
  8=>view!{<div class="player">
  <div class="art"><i>"♪"</i><img hidden=move||b.cover.with(String::is_empty) src=b.cover alt=""/></div>
  <div class="track-info"><div class="song"><strong>{move||if available(b){b.text(8).lines().next().unwrap_or_default().to_owned()}else{"Ничего не играет".into()}}</strong>
@@ -102,9 +103,7 @@ fn tile(b: Board, i: usize) -> AnyView {
  <small>{move||b.text(8).lines().nth(1).unwrap_or_default().to_owned()}</small>
  <div class="transport">{[("prev","","Предыдущий"),("play","","Воспроизведение или пауза"),("next","","Следующий")].into_iter().map(|(cmd,g,title)|view!{
  <button title=title disabled=move||!available(b) on:click=move|e|{e.stop_propagation();b.read(8,cmd)}><i>{move||if cmd=="play"&&b.playing.get(){""}else{g}}</i></button>}).collect_view()}</div></div></div>}.into_any(),
- 9=>view!{<div class="clock-card"><strong>{move||b.text(9)}</strong>{move||{
- b.tick.get();let d=Date::new_0();view!{<div><b>{d.get_date()}</b><strong>{["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"][d.get_month() as usize]}</strong><small>{["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"][d.get_day() as usize]}</small></div>}
- }}</div>}.into_any(),
+ 9=>instruments::clock(b,false).into_any(),
  _=>view!{<div>{move||{let s=b.text(i);if s.is_empty(){"Проверить хранилище".into()}else{s}}}</div>}.into_any()
  }
 }
@@ -165,12 +164,24 @@ fn time(v: &Value) -> String {
     v.as_str().and_then(|s| s.get(11..16)).unwrap_or("—").into()
 }
 pub(super) fn forecast(b: Board) -> AnyView {
+    let selected = sig::<usize>();
     (move||b.forecast.with(|v|{
         if v["current"].is_null(){
             return view!{<p class="weather-status">{v.as_str().unwrap_or("Загружаем прогноз…").to_owned()}</p>}.into_any()
         }
         let (c,h,d)=(&v["current"],&v["hourly"],&v["daily"]);
-        let hour=time(&c["time"]).get(..2).and_then(|s|s.parse::<usize>().ok()).unwrap_or_default();
+        let times=h["time"].as_array();
+        let start=c["time"].as_str().and_then(|s|s.get(..13));
+        let hour=times.and_then(|ts|ts.iter().position(|v|v.as_str().and_then(|s|s.get(..13))==start)).unwrap_or_default();
+        let step = selected.get();
+        let day = usize::from(step>0 && h["time"][hour+step].as_str().and_then(|s|s.get(..10))!=c["time"].as_str().and_then(|s|s.get(..10)));
+        let mut current = c.clone();
+        if step != 0 {
+            for key in ["temperature_2m","apparent_temperature","weather_code","is_day","wind_speed_10m","wind_direction_10m","relative_humidity_2m","precipitation"] {
+                current[key] = h[key][hour+step].clone();
+            }
+        }
+        let c=&current;
         let (icon,label)=condition(&c["weather_code"],&c["is_day"]);
         let wind=["С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"][(c["wind_direction_10m"].as_f64().unwrap_or_default()/45.).round() as usize%8];
         let low=&d["temperature_2m_min"]; let high=&d["temperature_2m_max"];
@@ -178,21 +189,22 @@ pub(super) fn forecast(b: Board) -> AnyView {
         let max=(0..8).filter_map(|j|high[j].as_f64()).fold(f64::NEG_INFINITY,f64::max);
         let pos=|n:&Value| ((n.as_f64().unwrap_or(min)-min)/(max-min).max(1.)*100.).clamp(0.,100.);
         view!{<div class="outlook">
-        <div class="current"><div><i>{icon}</i>{deg(&c["temperature_2m"])}</div>
-        <strong>{label}</strong><small>"Ощущается как "{deg(&c["apparent_temperature"])}" · "{deg(&low[0])}"…"{deg(&high[0])}</small>
+        <div class="current"><small hidden=step==0>{if day==1{"Завтра, "}else{"Сегодня, "}}{time(&h["time"][hour+step])}</small><div><i>{icon}</i>{deg(&c["temperature_2m"])}</div>
+        <strong>{label}</strong><small>"Ощущается как "{deg(&c["apparent_temperature"])}" · "{deg(&low[day])}"…"{deg(&high[day])}</small>
         <span>"≋　Ветер"<b>{format!("{} км/ч {wind}",c["wind_speed_10m"])}</b></span>
         <span>"◯　Влажность"<b>{format!("{} %",c["relative_humidity_2m"])}</b></span>
         <span>"☂　Осадки"<b>{rain(&c["precipitation"])}</b></span>
-        <small>"↑ "{time(&d["sunrise"][0])}"　↓ "{time(&d["sunset"][0])}</small></div>
+        <small>"↑ "{time(&d["sunrise"][day])}"　↓ "{time(&d["sunset"][day])}</small></div>
         <div class="hours">{(hour..hour+8).map(|j|{
-            let (glyph,title)=condition(&h["weather_code"][j],&h["is_day"][j]);
-            view!{<div><small>{if j==hour{"Сейчас".into()}else{time(&h["time"][j])}}</small><i title=title>{glyph}</i><b>{deg(&h["temperature_2m"][j])}</b><small>{if h["precipitation"][j].as_f64().unwrap_or_default()>0.{rain(&h["precipitation"][j])}else{String::new()}}</small></div>}
+            let source=|key:&str|if j==hour{&v["current"][key]}else{&h[key][j]};
+            let (glyph,title)=condition(source("weather_code"),source("is_day"));
+            view!{<button class:active=j==hour+step aria-pressed=(j==hour+step).to_string() on:click=move |_|selected.set(j-hour)><small>{if j==hour{"Сейчас".into()}else{time(&h["time"][j])}}</small><i title=title>{glyph}</i><b>{deg(source("temperature_2m"))}</b><small>{if source("precipitation").as_f64().unwrap_or_default()>0.{rain(source("precipitation"))}else{String::new()}}</small></button>}
         }).collect_view()}</div>
         <div class="days">{(0..8).map(|j|{
             let (glyph,title)=condition(&d["weather_code"][j],&Value::Null);
             let weekday=Date::new(&JsValue::from_str(&format!("{}T12:00",d["time"][j].as_str().unwrap_or("")))).get_day();
             let style=format!("left:{}%;right:{}%",pos(&low[j]),100.-pos(&high[j]));
-            view!{<div><b>{if j==0{"Сегодня"}else{["Вс","Пн","Вт","Ср","Чт","Пт","Сб"][weekday as usize]}}</b><i title=title>{glyph}</i><small>{deg(&low[j])}</small><div><span style=style></span><b hidden=j!=0 style= format!("left:{}%",pos(&c["temperature_2m"]))></b></div><b>{deg(&high[j])}</b><small>{rain(&d["precipitation_sum"][j])}</small></div>}
+            view!{<div><b>{if j==0{"Сегодня"}else{["Вс","Пн","Вт","Ср","Чт","Пт","Сб"][weekday as usize]}}</b><i title=title>{glyph}</i><small>{deg(&low[j])}</small><div><span style=style></span><b hidden=j!=day style= format!("left:{}%",pos(&c["temperature_2m"]))></b></div><b>{deg(&high[j])}</b><small>{rain(&d["precipitation_sum"][j])}</small></div>}
         }).collect_view()}</div></div>}.into_any()
     })).into_any()
 }

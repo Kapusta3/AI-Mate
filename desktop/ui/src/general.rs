@@ -24,8 +24,6 @@ pub fn GeneralSettings() -> impl IntoView {
     <h3><i>""</i>"Язык и интерфейс"</h3>
     <p>"На каком языке я говорю и сколько показывать на страницах настроек."</p>
     <label><div>"Язык"<small>"Перевод интерфейса пока в разработке."</small></div><select disabled><option>"RU  Русский"</option></select></label>
-    <label><div>"Формат времени"<small>"Как показывать время в часах. «Автоматически» — по региону системы."</small></div>
-    <select prop:value=move||p.get().general.clock on:change=move|e|p.update(|v|v.general.clock=event_target_value(&e))><option value="">"Автоматически"</option><option value="24">"24 часа"</option><option value="12">"12 часов"</option></select></label>
     <label><div>"Первый день недели"<small>"С какого дня начинается неделя в календаре. «Автоматически» — по региону системы."</small></div>
     <select prop:value=move||p.get().general.week on:change=move|e|p.update(|v|v.general.week=event_target_value(&e))><option value="">"Автоматически"</option><option value="1">"Понедельник"</option><option value="0">"Воскресенье"</option><option value="6">"Суббота"</option></select></label>
     <label><div>"Скрывать дополнительные настройки"<small>"Спрятать редкие параметры под полосой «Расширенные настройки». Их можно открыть в один клик."</small></div>

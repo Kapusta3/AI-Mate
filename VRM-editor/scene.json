@@ -233,7 +233,7 @@
       "minDelay": 25.0,
       "mood": "auto",
       "riseAnimation": "Getting Up.anim",
-      "seatOffset": 0,
+      "seatOffset": 32.0,
       "snapDistance": 40,
       "swingFeet": false,
       "taskbar": true,

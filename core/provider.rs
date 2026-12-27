@@ -193,6 +193,17 @@ pub fn endpoint(url: &str) -> Result<&str, String> {
 }
 
 impl Target {
+    /// One independent request, with no chat history, streaming or companion persona.
+    pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
+        let (answer, _) = if self.profile.codex {
+            crate::codex_session::Session::start(&self.profile.model, &self.profile.effort, instruction)?
+                .ask(text, &[], |_| {})?
+        } else {
+            self.chat(&[], text, &[], instruction)?
+        };
+        Ok(answer)
+    }
+
     fn http(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
         let url = endpoint(&self.profile.url)?;
         let mut cmd = command("curl");
@@ -256,7 +267,15 @@ impl Target {
             .as_array()
             .ok_or("Нет списка моделей")?
             .iter()
-            .filter_map(|m| m["id"].as_str().map(String::from))
+            .filter_map(|m| m["id"].as_str())
+            .filter(|id| {
+                let name = id.rsplit('/').next().unwrap_or_default();
+                !name.trim().is_empty()
+                    && !name.starts_with("text-embedding-")
+                    && !name.starts_with("nomic-embed-text")
+                    && !name.starts_with("mxbai-embed-")
+            })
+            .map(String::from)
             .collect();
         models.sort();
         models.dedup();
@@ -382,7 +401,11 @@ mod tests {
                 assert!(headers.contains("Authorization: Bearer test-token"));
                 let response = if i == 0 {
                     assert!(headers.starts_with("GET /v1/models "));
-                    json!({"data":[{"id":"demo"}]})
+                    json!({"data":[
+                        {"id":"demo"}, {"id":"demo"}, {"id":""},
+                        {"id":"text-embedding-nomic-embed-text-v1.5"},
+                        {"id":"nomic-embed-text:latest"}, {"id":"org/mxbai-embed-large"}
+                    ]})
                 } else {
                     assert!(headers.starts_with("POST /v1/chat/completions "));
                     let len = headers

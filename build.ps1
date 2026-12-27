@@ -36,6 +36,7 @@ try {
     }
     New-Item -ItemType Directory -Path "$package\assets" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot\assets\background" -Destination "$package\assets" -Recurse
+    Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse
     foreach ($item in 'mate-desktop.exe', 'WebView2Loader.dll') {
         Copy-Item -LiteralPath (Join-Path $bin $item) -Destination $package
     }

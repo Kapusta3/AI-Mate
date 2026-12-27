@@ -23,6 +23,12 @@ extern "C" {
     fn clock_text()->String;
     #[wasm_bindgen(js_namespace=window,js_name=firstDay)]
     fn first_day()->u32;
+    #[wasm_bindgen(js_namespace=window,js_name=mateDialog)]
+    async fn mate_dialog(title:&str, value:&str, mode:&str)->JsValue;
+    #[wasm_bindgen(js_namespace=window,js_name=choosePair)]
+    async fn choose_pair(current:&str,codes:&str)->JsValue;
+    #[wasm_bindgen(js_namespace=window,js_name=preloadChart)]
+    fn preload_chart(pair:&str, refresh:bool);
     #[wasm_bindgen(catch,js_namespace=["window","__TAURI__","core"])]
     async fn invoke(command: &str, args: JsValue) -> Result<JsValue, JsValue>;
 }
@@ -72,6 +78,7 @@ struct Ui {
     scene: Sig<SceneInfo>,
     dots: Sig<bool>,
     history: Sig<bool>,
+    wide: Sig<bool>,
     pending: Sig<bool>,
 }
 impl Ui {
@@ -117,7 +124,7 @@ impl Ui {
             self.chrome(if dots { "dots" } else { "leave" });
             self.dots.set(dots);
         }
-        self.history.set(false);
+        if !self.wide.get_untracked() { self.history.set(false); }
 
         self.tab.set(if dots { 0 } else { i });
     }
@@ -176,6 +183,18 @@ const TABS: [(&str, &str); 8] = [
 ];
 #[component]
 fn App() -> impl IntoView {
+    let wide = sig::<bool>();
+    let history = sig::<bool>();
+    let resize = move || {
+        let expanded = window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or_default() >= 1280.;
+        if expanded != wide.get_untracked() {
+            wide.set(expanded);
+            history.set(expanded);
+        }
+    };
+    resize();
+    let listener = window_event_listener(leptos::ev::resize, move |_| resize());
+    on_cleanup(move || listener.remove());
     let u = Ui {
         toggle_actor:sig(),category: sig(),
         tab: sig(),
@@ -188,7 +207,7 @@ fn App() -> impl IntoView {
         draft: sig(),
         scene: sig(),
         dots: sig(),
-        history: sig(),
+        history, wide,
         pending: sig(),
     };
     provide_context(u);
@@ -225,7 +244,7 @@ fn App() -> impl IntoView {
     });
     Effect::new(move||{
         let g=prefs.get().general;
-        remember("clock",&g.clock);remember("week",&g.week);
+        remember("week",&g.week);
     });
     let more = sig::<bool>();
     let dots = u.dots;
@@ -247,7 +266,7 @@ fn App() -> impl IntoView {
        <button on:click=move |_|{u.go(i);more.set(false)}><i>{g}</i>{n}</button>
        }).collect_view()}</div></header>
        <main>
-       <div class="dotbar" hidden=move||!dots.get()><button on:click=move |_|u.go(0)>"‹ Чат AI Mate"</button><strong>"Альма · Dots"</strong><button title="Обновить Dots" on:click=move |_|u.chrome("reload")><i>""</i></button></div>
+       <div class="dotbar" hidden=move||!dots.get()><button on:click=move |_|u.go(0)>"‹ Чат AI Mate"</button><strong>{move||prefs.with(|p|format!("{} · Dots",p.name))}</strong><button title="Обновить Dots" on:click=move |_|u.chrome("reload")><i>""</i></button></div>
        <chat::Chat/>
        <desk::Desktop/>
 

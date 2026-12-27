@@ -1,4 +1,6 @@
 /.tools/
+/.cargo/config.toml
+/assets/memory/*.bin
 /target/
 /dist/
 

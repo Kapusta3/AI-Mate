@@ -121,6 +121,21 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 pub fn close(w: &tauri::Window, event: &tauri::WindowEvent) {
+    if let Some(index) = w.label().strip_prefix("widget-").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(main) = w.get_webview_window("main") {
+            match event {
+                tauri::WindowEvent::Moved(p) if p.x != -32000 && p.y != -32000 => {
+                    let _ = main.eval(format!("window.saveWidgetPosition?.({index},{},{})", p.x, p.y));
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = main.eval(format!("window.unpinDesktopWidget({index})"));
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
     if matches!(
         event,
         tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }

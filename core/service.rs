@@ -11,6 +11,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut last_instruction = String::new();
     for line in input.lines() {
         let mut instruction = String::new();
+        let mut memory = String::new();
         let mut attachments = Vec::new();
         let mut request = serde_json::from_str::<Request>(&line?);
         if let Ok(Request::Prepare{target,instruction})=request{
@@ -27,6 +28,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         }
         let desktop=matches!(request,Ok(Request::Converse{..}));
         if let Ok(Request::Converse {
+            memory: recall,
             instruction: custom,
             image,
             files,
@@ -44,6 +46,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 session = None;
             }
             instruction = custom;
+            memory = recall;
             current_chat = Some(chat);
             attachments = files;
             if let Some(url) = image {
@@ -75,10 +78,10 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 let text = text.trim().to_owned();
                 let result = if target.profile.codex {
                     (|| {
-                        let mut prompt = text.clone();
+                        let mut prompt = format!("{memory}{text}");
                         if session.is_none() || prepared {
                             if !turns.is_empty() {
-                                prompt=format!("История диалога в парах вопрос-ответ (JSON)\n{}\nНовое сообщение\n{}",serde_json::json!(turns),text);
+                                prompt=format!("История диалога в парах вопрос-ответ (JSON)\n{}\nНовое сообщение\n{}",serde_json::json!(turns),prompt);
                             }
                             prepared=false;
                         }
@@ -104,8 +107,10 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                             })
                     })()
                 } else {
-                    target.chat(&turns, &text, &attachments, &last_instruction)
+                    target.chat(&turns, &format!("{memory}{text}"), &attachments, &last_instruction)
                 };
+                // Rebuild Codex from the original history after injecting private data.
+                if !memory.is_empty() { session = None; }
                 match result {
                     Ok((answer, tokens)) => {
                         turns.push((text.clone(), answer.clone()));

@@ -1,7 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod api;
+mod memory;
 include!("update.rs");
 mod chrome;
+mod desktop_widgets;
 mod exchange;
 mod shell;
 mod workspace;
@@ -216,6 +218,7 @@ fn write_profiles(s: &Saved) -> Result<()> {
 }
 fn page(db: &Store, c: Chat) -> Result<Page> {
     Ok(Page {
+        memory_notice: None,
         chats: db.list().map_err(err)?,
         id: c.id,
         draft: c.draft,
@@ -238,9 +241,44 @@ async fn open_chat(id: i64) -> Result<Page> {
     };
     page(&db, c)
 }
-fn instruction(db:&Store)->Result<String>{
-    Ok(db.companion().map_err(err)?.map(|(n,i)|format!("Тебя зовут {n}.\n{i}")).unwrap_or_else(||"Тебя зовут Альма.\nОтвечай на языке пользователя. Только текст, без инструментов и файлов.".into()))
+fn personality(db: &Store) -> Result<(String, String)> {
+    let (name, template) = db.companion().map_err(err)?
+        .unwrap_or_else(|| ("Альма".into(), DEFAULT_INSTRUCTION.into()));
+    let template = name_template(&template, &name);
+    Ok((name, template))
 }
+
+fn name_template(text: &str, name: &str) -> String {
+    if name.is_empty() || name == "{name}" { return text.into(); }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.split("{name}").map(|part| {
+        let mut out = String::new();
+        let mut last = 0;
+        for (start, _) in part.match_indices(name) {
+            let end = start + name.len();
+            if part[..start].chars().next_back().is_some_and(word)
+                || part[end..].chars().next().is_some_and(word) {continue}
+            out.push_str(&part[last..start]);
+            out.push_str("{name}");
+            last = end;
+        }
+        out.push_str(&part[last..]);
+        out
+    }).collect::<Vec<_>>().join("{name}")
+}
+
+fn instruction(db: &Store) -> Result<String> {
+    let (name, template) = personality(db)?;
+    let prefix = if template.starts_with("Тебя зовут {name}.") { "" } else { "Тебя зовут {name}.\n" };
+    Ok(format!("{prefix}{template}").replace("{name}", &name))
+}
+
+#[test]
+fn personality_uses_name_tokens() {
+    assert_eq!(name_template("Альма, {name}, Альманах", "Альма"), "{name}, {name}, Альманах");
+    assert_eq!(name_template("{name}", "name"), "{name}");
+}
+
 fn thumbnail(url:&str)->Option<String>{
     use base64::{Engine,engine::general_purpose::STANDARD};
     if url.starts_with("data:text/plain;base64,"){return Some(url.to_owned())}
@@ -294,8 +332,14 @@ fn converse(db: &Store, target: Target, input: Input) -> Result<Page> {
     if general.block_files && !previews.is_empty(){return Err("Вложения отключены".into())}
     let context=if general.no_context {vec![]}else{c.context(&target.profile, cut.filter(|&n| n < c.turns.len()))};
     let instruction=instruction(db)?;
+    let auto_memory = if cut.is_none() && input.arg != "fallback" {
+        memory::extraction::ticket()
+    } else {
+        None
+    };
     let start = Instant::now();
     let (answer, tokens) = exchange::ask(protocol::Request::Converse {
+        memory: if general.no_context { String::new() } else { memory::context(&original) },
         target: target.clone(),
         chat: id,
         text: text.clone(),
@@ -328,15 +372,26 @@ fn converse(db: &Store, target: Target, input: Input) -> Result<Page> {
         previews,display,
         question: text,
         answer,
-        profile: Some(target.profile),
+        profile: Some(target.profile.clone()),
         elapsed_ms,
         tokens,
     });
     db.save(&mut c).map_err(err)?;
+    let analysis_error = auto_memory.and_then(|ticket| {
+        memory::extraction::schedule(&c, target, !general.no_context, ticket).err()
+    });
     if db.smile().unwrap_or(false) {
         workspace::smile_after_reply();
     }
-    page(db, c)
+    let mut result = page(db, c)?;
+    if cut.is_none() && input.arg != "fallback" {
+        result.memory_notice = match memory::capture(&original) {
+            Ok(true) => Some("Добавлено в память".into()),
+            Ok(false) => analysis_error,
+            Err(e) => Some(format!("Память не сохранена. {e}")),
+        };
+    }
+    Ok(result)
 }
 #[tauri::command]
 async fn send_message(input: Input, state: tauri::State<'_, Active>) -> Result<Page> {
@@ -353,6 +408,11 @@ fn local_only(
     handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     move |invoke| {
+        if invoke.message.webview_ref().label().starts_with("widget-")
+            && invoke.message.command() == "widget_action"
+        {
+            return handler(invoke);
+        }
         if invoke.message.webview_ref().label() != "main" {
             invoke.resolver.reject("Недоступно");
             return true;
@@ -379,12 +439,16 @@ fn main() {
         .manage(Active::default())
         .invoke_handler(local_only(tauri::generate_handler![
             chrome::chrome,
+            desktop_widgets::desktop_widget,
+            desktop_widgets::widget_action,
             workspace::workspace,
             background::background,
             exchange::progress,
             exchange::stop,
             open_chat,
             send_message,
+            memory::memory,
+            memory::extraction::analyze_chat,
             settings,
             models,
             forget,

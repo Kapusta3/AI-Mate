@@ -19,6 +19,8 @@ pub enum Request {
     },
     Converse {
         #[serde(default)]
+        memory: String,
+        #[serde(default)]
         instruction: String,
         #[serde(default)]
         image: Option<String>,

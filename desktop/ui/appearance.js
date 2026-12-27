@@ -1,11 +1,6 @@
 window.mateGet=key=>localStorage.getItem(key)||"";
-window.mateSet=(key,value)=>{localStorage.setItem(key,value);if(key==="clock")document.body.dataset.clock=value};
-window.clockText=()=>{
-  const mode=localStorage.clock;
-  const options={hour:"2-digit",minute:"2-digit"};
-  if(mode) options.hour12=mode==="12";
-  return new Date().toLocaleTimeString(undefined,options);
-};
+window.mateSet=(key,value)=>localStorage.setItem(key,value);
+window.clockText=()=>{const d=new Date();return [d.getHours(),d.getMinutes()].map(n=>String(n).padStart(2,"0")).join(":")};
 window.firstDay=()=>{
   if(localStorage.week)return Number(localStorage.week);
   const locale=new Intl.Locale(navigator.language);
@@ -58,6 +53,7 @@ const mount = new MutationObserver(() => {
   const byId = id => document.getElementById(id);
   if (!byId("wall-file")) return;
   mount.disconnect();
+  setupDesktopWidgets();
   const settings=document.querySelector(".settings");
   const side=settings.querySelector("aside");
   const reduced=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -293,4 +289,102 @@ document.addEventListener("click",e=>{
   dialog.onclose=()=>dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
+});
+
+// Mirror only the selected tiles. Their data and actions stay in the main view.
+function setupDesktopWidgets() {
+  const timers = new Map();
+  window.saveWidgetPosition = (index,x,y) => {
+    clearTimeout(timers.get(index));
+    timers.set(index,setTimeout(()=>localStorage["desktopPos"+index]=JSON.stringify([x,y]),150));
+  };
+  window.openDesktopWidget = index => document.querySelector('[data-open-widget="'+index+'"]').click();
+  const pins = new Map();
+  window.unpinDesktopWidget = index => pins.get(index)?.(false);
+  for (const button of document.querySelectorAll("[data-pin]")) {
+    const index = Number(button.dataset.pin);
+    const key = "desktopPin"+index;
+    const tile = document.querySelector('.tile[data-widget="'+index+'"]');
+    let channel, pending = false, previous;
+    const send = () => {
+      const content = tile.innerHTML;
+      if (content === previous) return;
+      previous = content;
+      channel.postMessage({content,css:document.querySelector('link[rel="stylesheet"]').href});
+    };
+    const observer = new MutationObserver(send);
+    const change = async (show, restore=false) => {
+      if (pending) return;
+      pending = true;
+      try {
+        if (show) {
+          channel = new BroadcastChannel("desktop-widget-"+index);
+          channel.onmessage = () => {
+            previous = null;
+            send();
+            observer.observe(tile,{childList:true,attributes:true,characterData:true,subtree:true});
+          };
+        }
+        const position = JSON.parse(localStorage["desktopPos"+index]||"null");
+        await window.__TAURI__.core.invoke("desktop_widget",{index,show,position});
+        localStorage[key] = show ? "1" : "0";
+        button.setAttribute("aria-pressed",String(show));
+        if (!restore) window.showNotice(show ? "Закреплено на рабочем столе Windows" : "Убрано с рабочего стола Windows");
+      } catch (e) {
+        window.showNotice("Виджет Windows · "+String(e));
+      } finally {
+        if (button.getAttribute("aria-pressed") !== "true") {
+          observer.disconnect();
+          channel?.close();
+        }
+        pending = false;
+      }
+    };
+    pins.set(index,change);
+    button.setAttribute("aria-pressed","false");
+    button.addEventListener("click",()=>change(button.getAttribute("aria-pressed") !== "true"));
+  }
+  (async()=>{
+    for (const [index,change] of pins) {
+      if (localStorage["desktopPin"+index] === "1") await change(true,true);
+    }
+  })();
+}
+
+window.mateDialog = (title, initial, mode) => new Promise(resolve => {
+  const box = document.createElement("dialog");
+  box.className = "mate-dialog";
+  box.setAttribute("aria-labelledby","dialog-title");
+  box.innerHTML = `<form><h3 id="dialog-title"></h3>
+    <input autocomplete="off" aria-labelledby="dialog-title" aria-describedby="field-help">
+    <small id="field-help" role="status"></small>
+    <div><button type="button">Отмена</button><button type="submit" class="primary"></button></div></form>`;
+  const input = box.querySelector("input"), help = box.querySelector("small");
+  const cancel = box.querySelector("button"), submit = box.querySelector(".primary");
+  const deleting = mode==="delete";
+  box.querySelector("h3").textContent=title;
+  input.hidden=deleting;
+  input.value=initial;
+  input.placeholder=mode==="list"?"Например, Покупки":"Название";
+  submit.textContent=deleting?"Удалить":mode==="list"?"Создать":"Сохранить";
+  submit.classList.toggle("danger",deleting);
+  help.textContent=deleting?"Это действие нельзя отменить.":"";
+  let result=null;
+  cancel.onclick=()=>box.close();
+  box.onclick=e=>{if(e.target===box)box.close()};
+  box.onkeydown=e=>e.stopPropagation();
+  box.querySelector("form").onsubmit=e=>{
+    e.preventDefault();
+    let value=input.value.trim();
+    if(!deleting && !value){
+      help.textContent="Введите название";
+      help.className="error";input.focus();return;
+    }
+    result=value;
+    box.close();
+  };
+  box.onclose=()=>{box.remove();resolve(result)};
+  document.body.append(box);
+  box.showModal();
+  if(deleting) cancel.focus(); else {input.focus();input.select()}
 });

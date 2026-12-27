@@ -1,0 +1,95 @@
+.content.memory-wide{width:min(1360px,100%)}
+#memory-editor{font-size:15px;--mem-dim:#c3c6d6}
+#memory-editor small,#mem-count,.mem-foot button{color:var(--mem-dim);font-size:13px}
+#memory-editor h2,#memory-editor h3{margin:0}
+.mem-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mem-space{flex:1}
+#mem-count{white-space:pre-wrap;margin-left:10px}
+.mem-alert{background:#622d35;padding:12px;border-radius:12px;margin:12px 0}
+.mem-tools{margin:16px 0}
+.mem-tools input{flex:1;min-width:145px}
+.mem-tools select{width:auto}
+.mem-tabs{background:#11152260;padding:3px;border-radius:18px}
+.mem-body{display:flex;overflow:hidden;border-radius:24px;height:clamp(355px,calc(100dvh - 345px),870px)}
+.mem-map{position:relative;flex:1;min-width:0;background:radial-gradient(#bacfff24 .9px,transparent 1px) center / 20px 20px,#10142080}
+.mem-canvas,.mem-canvas svg,.mem-list,.mem-empty{width:100%;height:100%}
+.mem-canvas svg{touch-action:none;cursor:grab;user-select:none;text-anchor:middle;font:600 14px "Segoe UI"}
+.mem-canvas svg:active{cursor:grabbing}
+.mem-canvas g{cursor:pointer}
+.mem-label,.mem-edge text{fill:#fff;stroke:#252833;stroke-width:4px;stroke-linejoin:round;paint-order:stroke}
+.mem-edge path{stroke:#aab6d3;stroke-width:1.6;fill:none}
+.mem-edge text{fill:#cfd9ef;font-size:12px}
+.mem-edge:hover text{fill:white}
+.mem-edge:hover path{stroke:white}
+.mem-zoom{position:absolute;bottom:12px;left:12px;border-radius:20px;background:#282c39ed;border:1px solid var(--line)}
+.mem-zoom button{font-size:19px;padding:4px 11px}
+#mem-filter{position:absolute;top:10px;left:15px;pointer-events:none}
+.mem-detail{overflow:auto;width:clamp(260px,31%,405px);padding:20px;border-left:1px solid var(--line);overflow-wrap:anywhere}
+.mem-detail .mem-bar{justify-content:space-between;margin-bottom:16px}
+.mem-detail h3{font-size:22px}
+.mem-detail small,.mem-detail p{display:block;white-space:pre-wrap;margin:8px 0;line-height:1.5}
+.mem-detail h3+.mem-bar,.mem-detail p+.mem-bar{margin-top:18px}
+.mem-detail .mem-bar:has(.mem-red){border-bottom:1px solid var(--line);padding-bottom:18px;margin-top:12px}
+.mem-link,.mem-list button{display:flex;justify-content:space-between;align-items:center}
+.mem-link button:first-child{text-align:left;overflow-wrap:anywhere}
+.mem-link button:last-child{flex:none}
+.mem-list{overflow:auto;padding:12px;background:#20212a90}
+.mem-list>button{width:100%;text-align:left;border-radius:12px;padding:12px;overflow-wrap:anywhere}
+.mem-list small{flex:none}
+.mem-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.mem-empty p{margin:12px 0 22px;max-width:370px;color:var(--mem-dim)}
+.mem-foot{margin:8px 0 20px}
+.mem-red{color:#ffb5ad}
+.mem-dialog{width:min(475px,94vw);max-height:90dvh;overflow:auto}
+.mem-dialog label{display:block;margin:14px 0 6px}
+.mem-dialog input:not([type=checkbox],[type=radio]),.mem-dialog textarea,.mem-dialog select{display:block;margin-top:6px}
+.mem-dialog input:is([type=checkbox],[type=radio]){width:17px;height:17px;vertical-align:middle;accent-color:#c7caff;padding:0}
+.mem-dialog .mem-first{margin-right:auto;order:-1}
+.mem-dialog p,.mem-dialog small{overflow-wrap:anywhere}
+.mem-dialog pre{max-height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 "Segoe UI";background:#17192288;border-radius:12px;padding:12px}
+#memory-editor .error{color:#ffb5af}
+#memory-page summary{cursor:pointer}
+#memory-page details[open] summary{margin-bottom:20px}
+@media(max-width:850px){
+  #memory-editor button{padding:8px 10px}
+  .mem-detail{padding:12px;width:232px}
+  .mem-tools select{width:145px;padding:11px 9px}
+  #mem-count{display:none}
+  .mem-list>button{align-items:flex-start;flex-direction:column}
+}
+@media(max-height:590px){
+  section:has(.memory-wide){padding:5px 3%}
+  #memory-editor h2{font-size:23px}
+  .mem-tools{margin:6px 0}
+  .mem-body{height:max(200px,calc(100dvh - 275px))}
+  .mem-zoom{bottom:4px;left:4px}
+  #memory-editor .mem-zoom button{padding:1px 9px}
+}
+
+.mem-analysis{padding:6px 9px;margin:12px 0;border-radius:20px}
+.mem-analysis button{font-size:14px;padding:7px 12px}
+.mem-analysis .mem-on,.mem-analysis [data-op=review]{color:#a1efdb;background:#77ead722}
+#mem-progress{flex:1;min-width:0;overflow-wrap:anywhere}
+.mem-analysis .mem-space{display:none}
+.mem-dialog:has(.mem-auto-grid){width:min(800px,94vw)}
+.mem-dialog form>.mem-auto-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:8px}
+.mem-auto-grid label:first-child{margin-top:0}
+.mem-dialog .mem-auto-grid select{display:flex}
+.mem-dialog .mem-limits,.mem-dialog .mem-kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:12px 0}
+.mem-dialog:has(.mem-auto-grid) form>div:last-child{position:sticky;bottom:-1px;padding:12px 0;background:#292b36;border-radius:12px}
+@media(max-width:720px){.mem-dialog form>.mem-auto-grid{grid-template-columns:1fr}}
+.mem-dialog .mem-limits label,.mem-dialog .mem-kinds label{margin:0;font-size:14px}
+.mem-dialog .mem-limits input{padding:9px 12px}
+.mem-dialog small+p{margin:16px 0 0}
+.mem-dialog form>.mem-review{display:block;max-height:47dvh;overflow:auto;margin-top:12px}
+.mem-dialog .mem-review label{border-radius:16px;padding:14px;background:#ffffff0b;cursor:pointer;overflow-wrap:anywhere;margin:0 0 8px}
+.mem-dialog .mem-review label:has(:checked){background:#77ead716}
+.mem-review input{margin:0 9px 0 0}
+.mem-review small{margin-top:5px}
+@media(min-height:591px){.mem-body{height:clamp(310px,calc(100dvh - 405px),870px)}}
+@media(max-width:850px){
+  .mem-analysis{margin:6px 0;padding:4px}
+  #mem-progress:not(:empty){order:4;flex-basis:100%;padding:0 8px 3px}
+  .mem-analysis .mem-space{display:block}
+}
+

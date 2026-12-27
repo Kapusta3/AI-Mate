@@ -10,7 +10,8 @@ $rustupHome = Join-Path $buildTools 'rustup'
 $cargo = Join-Path $cargoHome 'bin\cargo.exe'
 $mingw = Join-Path $buildTools 'mingw64\bin'
 $python = Join-Path $buildTools 'python'
-$packageTarget = Join-Path $PSScriptRoot 'target\windows-package'
+. "$PSScriptRoot\..\tools\build-cache.ps1"
+$packageTarget = Join-Path (Get-MateBuildRoot) 'target'
 
 if (!(Test-Path -LiteralPath $cargo) -or !(Test-Path -LiteralPath (Join-Path $mingw 'gcc.exe'))) {
     throw "Rust or MinGW is missing from $buildTools"
@@ -27,9 +28,11 @@ try {
     $env:CARGO_HOME = $cargoHome
     $env:RUSTUP_HOME = $rustupHome
     $env:Path = "$(Split-Path -Parent $cargo);$mingw;$previousPath"
-    & $cargo +stable-x86_64-pc-windows-gnu build --release --locked --target-dir $packageTarget
-    if ($LASTEXITCODE -ne 0) {
-        throw "Cargo build failed (exit code $LASTEXITCODE)"
+    Invoke-MateBuild {
+        & $cargo +stable-x86_64-pc-windows-gnu build --release --locked
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cargo build failed (exit code $LASTEXITCODE)"
+        }
     }
 }
 finally {
@@ -49,12 +52,16 @@ if ($Development) {
         }
     }
     $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $liveExe)
-    $next = Join-Path $packageTarget 'editor.next.exe'
-    Copy-Item -LiteralPath $builtExe -Destination $next -Force
-    if ([IO.File]::Exists($liveExe)) {
-        [IO.File]::Replace($next, $liveExe, [System.Management.Automation.Language.NullString]::Value)
-    } else {
-        [IO.File]::Move($next, $liveExe)
+    $next = "$liveExe.next"
+    try {
+        Copy-Item -LiteralPath $builtExe -Destination $next -Force
+        if ([IO.File]::Exists($liveExe)) {
+            [IO.File]::Replace($next, $liveExe, [System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [IO.File]::Move($next, $liveExe)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next }
     }
     return
 }

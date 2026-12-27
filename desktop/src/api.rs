@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+pub const DEFAULT_INSTRUCTION: &str = "Тебя зовут {name}.\nОтвечай на языке пользователя. Только текст, без инструментов и файлов.";
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     pub name: String,
@@ -24,6 +25,8 @@ pub struct Options {
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Page {
+    #[serde(default)]
+    pub memory_notice: Option<String>,
     pub chats: Vec<(i64, String)>,
     pub id: i64,
     pub previews:Vec<Vec<(String,String)>>,
@@ -83,7 +86,6 @@ pub struct Data {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    pub clock: String,
     pub week: String,
     pub expanded: bool,
     pub minimized: bool,

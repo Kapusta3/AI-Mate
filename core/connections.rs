@@ -1,12 +1,13 @@
 use crate::provider::Profile;
 use std::path::PathBuf;
 pub const CHATGPT: &str = "ChatGPT · Codex";
-pub const PRESETS: [&str; 4] = [CHATGPT, "Ollama", "LM Studio", "OpenAI API"];
+pub const PRESETS: [&str; 5] = [CHATGPT, "Ollama", "LM Studio", "llama.cpp", "OpenAI API"];
 
 pub fn preset(name: &str) -> Profile {
     let url = match name {
         "Ollama" => "http://127.0.0.1:11434/v1",
         "LM Studio" => "http://127.0.0.1:1234/v1",
+        "llama.cpp" => "http://127.0.0.1:8080/v1",
         "OpenAI API" => "https://api.openai.com/v1",
         _ => "",
     };

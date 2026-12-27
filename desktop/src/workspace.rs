@@ -129,20 +129,6 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
     let db = Store::open()?;
     let text = a.text;
     Ok(match a.op.as_str() {
-        "local_services" => {
-            let mut found = Vec::new();
-            for (name, port) in [("Ollama", 11434), ("LM Studio", 1234)] {
-                if std::net::TcpStream::connect_timeout(
-                    &([127, 0, 0, 1], port).into(),
-                    std::time::Duration::from_millis(220),
-                )
-                .is_ok()
-                {
-                    found.push(format!("{name} · {port}"));
-                }
-            }
-            json!(found)
-        }
         "index_files" | "search_files" => json!(general::search(
             &a.prefs.ok_or("Нет настроек")?.general,
             &text,
@@ -162,17 +148,13 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 db.set_smile(p.smile).map_err(err)?;
                 db.set_close_mode(history::CloseMode::ALL[p.close.min(2) as usize])
                     .map_err(err)?;
-                db.save_companion(p.name.trim(), &p.instruction)
+                let (old_name, _) = personality(&db)?;
+                let template = name_template(&name_template(&p.instruction, &old_name), p.name.trim());
+                db.save_companion(p.name.trim(), &template)
                     .map_err(err)?;
             }
             let (scale, collapsed, reactions) = db.preferences();
-            let (name, instruction) = db.companion().map_err(err)?.unwrap_or_else(|| {
-                (
-                    "Альма".into(),
-                    "Отвечай на языке пользователя. Только текст, без инструментов и файлов."
-                        .into(),
-                )
-            });
+            let (name, instruction) = personality(&db)?;
             json!(Prefs {
                 general: general::read(&db),
                 name,
@@ -210,8 +192,18 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }
             let url = match a.op.as_str() {
                 "dots" => "https://chatgpt.com/dots/",
-                "gmail" => "https://mail.google.com/",
-                "outlook" => "https://outlook.live.com/mail/",
+                "gmail" => match text.as_str() {
+                    "compose" => "https://mail.google.com/mail/?view=cm&fs=1",
+                    "drafts" => "https://mail.google.com/mail/#drafts",
+                    "sent" => "https://mail.google.com/mail/#sent",
+                    _ => "https://mail.google.com/mail/#inbox",
+                },
+                "outlook" => match text.as_str() {
+                    "compose" => "https://outlook.live.com/mail/0/deeplink/compose",
+                    "drafts" => "https://outlook.live.com/mail/0/drafts",
+                    "sent" => "https://outlook.live.com/mail/0/sentitems",
+                    _ => "https://outlook.live.com/mail/0/inbox",
+                },
                 "storage" => "ms-settings:storagesense",
                 "cleanup" => "ms-settings:storagerecommendations",
                 _ => "",
@@ -275,7 +267,7 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                         .into_iter()
                         .flatten()
                         .take(n)
-                        .filter_map(|p| p[4].as_f64())
+                        .filter_map(|p| Some((p[0].as_i64()?, p[4].as_f64()?)))
                         .collect();
                     points.reverse();
                 }
@@ -287,11 +279,15 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                     points = v["rates"]
                         .as_object()
                         .into_iter()
-                        .flat_map(|m| m.values())
-                        .filter_map(|p| p[y.as_str()].as_f64())
+                        .flat_map(|m| m.iter())
+                        .filter_map(|(date, p)| {
+                            let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+                            Some((day.and_hms_opt(0,0,0)?.and_utc().timestamp(), p[y.as_str()].as_f64()?))
+                        })
                         .collect();
                 }
             }
+            points.sort_by_key(|p| p.0);
             json!(points)
         }
         "media" => json!(media(&text).map_err(|_| "Нет активного плеера")?),

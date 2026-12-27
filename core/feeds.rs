@@ -62,7 +62,7 @@ pub fn weather(city: &str) -> Option<serde_json::Value> {
         json(&format!("https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={x}&longitude={y}&localityLanguage=ru"))
             .and_then(|v| ["city","locality","principalSubdivision"].iter().find_map(|k|v[*k].as_str().filter(|s|!s.is_empty()).map(str::to_owned)))
     }));
-    let mut forecast=json(&format!("https://api.open-meteo.com/v1/forecast?latitude={x}&longitude={y}&current=temperature_2m,wind_speed_10m,wind_direction_10m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,sunrise,sunset&hourly=temperature_2m,weather_code,precipitation,is_day&forecast_days=8&timezone=auto"))?;
+    let mut forecast=json(&format!("https://api.open-meteo.com/v1/forecast?latitude={x}&longitude={y}&current=temperature_2m,wind_speed_10m,wind_direction_10m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,sunrise,sunset&hourly=temperature_2m,weather_code,precipitation,is_day,wind_speed_10m,wind_direction_10m,relative_humidity_2m,apparent_temperature&forecast_days=8&timezone=auto"))?;
     forecast["current"]["temperature_2m"].as_f64()?;
     let label = if let Some(handle)=location {
         handle.join().ok().flatten().unwrap_or_else(||"Моё местоположение".into())

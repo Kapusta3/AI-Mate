@@ -1,6 +1,10 @@
 use super::*;
 #[path = "widgets.rs"]
 mod widgets;
+#[path = "mail.rs"]
+mod mail;
+#[path = "instruments.rs"]
+mod instruments;
 use js_sys::Date;
 use serde_json::Value;
 const NAMES: [&str; 12] = [
@@ -25,7 +29,27 @@ fn hidden(d: &Data, i: usize) -> bool {
         d.layout.more[i - 7]
     }
 }
+fn pinned(i: usize) -> bool {
+    local(&format!("desktopPin{i}")) == "1"
+}
 fn toggle(d: &mut Data, i: usize) {
+    if hidden(d, i) && !valid(d, i, d.layout.tiles[i]) {
+        let [_, _, w, h] = d.layout.tiles[i];
+        // A free rectangle can start at the top or just below another tile.
+        let mut rows = vec![0];
+        for (j, &[_, y, _, height]) in d.layout.tiles.iter().enumerate() {
+            if !hidden(d, j) {
+                rows.push(y + height);
+            }
+        }
+        rows.sort_unstable();
+        let slot = rows.into_iter()
+            .flat_map(|y| (0..=12 - w).map(move |x| [x, y, w, h]))
+            .find(|&r| valid(d, i, r));
+        if let Some(r) = slot {
+            d.layout.tiles[i] = r;
+        }
+    }
     if i < 7 {
         d.hidden[i] = !d.hidden[i]
     } else {
@@ -87,6 +111,8 @@ struct Board {
     cover: Sig<String>,
     sampling: Sig<bool>,
     stats: Sig<Value>,
+    samples: Sig<Vec<Value>>,
+    analog: Sig<bool>,
     playing: Sig<bool>,
     forecast: Sig<Value>,
     rates: Sig<Value>,
@@ -111,6 +137,10 @@ impl Board {
     fn read(self, i: usize, cmd: &str) {
         if i==6 {if self.sampling.get_untracked(){return}self.sampling.set(true)}
         let manual = !cmd.is_empty();
+        if matches!(i,5|7) {
+            let pairs=self.data.with_untracked(|d|d.layout.pairs.clone());
+            for pair in pairs { preload_chart(&pair.join("-"), manual); }
+        }
         let mut a = op(match i {
             4 => "weather",
             5 | 7 => "rates",
@@ -125,7 +155,7 @@ impl Board {
             cmd.into()
         };
         if i==4 && !manual {
-            if let Ok((city,t,v))=serde_json::from_str::<(String,i64,Value)>(&local("weatherCache")){
+            if let Ok((city,t,v))=serde_json::from_str::<(String,i64,Value)>(&local("weatherCacheV2")){
                 if city==a.text && (0..3600).contains(&(now()-t)){
                     self.forecast.set(v);
                     if now()-t<600{return}
@@ -139,7 +169,7 @@ impl Board {
             if i==4 && city!=self.data.get_untracked().city{return}
             match result {
                 Ok(v) if i==4 => {
-                    if let Ok(cache)=serde_json::to_string(&(city,now(),&v)){remember("weatherCache",&cache)}
+                    if let Ok(cache)=serde_json::to_string(&(city,now(),&v)){remember("weatherCacheV2",&cache)}
                     self.forecast.set(v)
                 },
                 Ok(v) if matches!(i, 5 | 7) => {
@@ -175,7 +205,13 @@ impl Board {
                     self.feed.update(|f| f[i].clear());
                     self.rates.set(v)
                 }
-                Ok(v) if i==6=>self.stats.set(v),
+                Ok(v) if i==6=>{
+                    self.samples.update(|log| {
+                        if log.len() >= 40 { log.remove(0); }
+                        log.push(v.clone());
+                    });
+                    self.stats.set(v)
+                },
                 Ok(v) if i == 8 => {
                     self.playing.set(v["playing"].as_bool().unwrap_or_default());
                     if let Some(track)=v["name"].as_str().filter(|s|!s.trim().is_empty()){
@@ -243,8 +279,8 @@ impl Board {
                     }
                 })
             }
-            9 => { self.tick.get();clock_text() },
-            10 => "Gmail  ·  Outlook".into(),
+
+
             _ => self.feed.with(|f| f[i].clone()),
         }
     }
@@ -257,7 +293,7 @@ pub fn Desktop() -> impl IntoView {
         data: sig(),
         feed: sig(),
         cover: sig(),
-        sampling:sig(),stats:sig(),playing:sig(),forecast: sig(),
+        sampling:sig(),stats:sig(),samples:sig(),analog:RwSignal::new(local("clockStyle")=="analog"),playing:sig(),forecast: sig(),
         rates: sig(),
         tick: RwSignal::new(now()),
         list: sig(),
@@ -266,16 +302,33 @@ pub fn Desktop() -> impl IntoView {
     let loaded = sig::<bool>();
     let edit = sig::<bool>();
     let catalog = sig::<bool>();
+    let windows = RwSignal::new(true);
+    Effect::new(move |_| catalog.set(u.wide.get()));
     let creating = sig::<bool>();
     let opened = sig::<Option<usize>>();
     let text = sig::<String>();
     let date = RwSignal::new(stamp(now() + 3600));
     let daily = sig::<bool>();
     let index = sig::<Option<usize>>();
-    let graph = sig::<Vec<f64>>();
-    let period = sig::<i64>();
-    let drag = sig::<Option<(usize, bool, i32, i32)>>();
     let grid = NodeRef::<leptos::html::Div>::new();
+    let toggle_widget = move |i: usize| {
+        b.change(|d| toggle(d, i));
+        if data.with_untracked(|d| hidden(d, i)) {
+            return;
+        }
+        if !u.wide.get_untracked() {catalog.set(false);}
+        opened.set(None);
+        b.read(i, "");
+        request_animation_frame(move || {
+            if let Some(grid) = grid.get_untracked() {
+                if let Ok(Some(tile)) = grid.query_selector(&format!("[data-widget='{i}']")) {
+                    let options = web_sys::ScrollIntoViewOptions::new();
+                    options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                    tile.scroll_into_view_with_scroll_into_view_options(&options);
+                }
+            }
+        });
+    };
     spawn_local(async move {
         match work::<Data>(op("desk")).await {
             Ok(mut d) => {
@@ -290,9 +343,7 @@ pub fn Desktop() -> impl IntoView {
     });
     let open = move |i| {
         creating.set(!matches!(i, 0..=3));
-        catalog.set(false);
-        period.set(0);
-        graph.set(vec![]);
+        if !u.wide.get_untracked() {catalog.set(false);}
         text.set(if i == 4 {
             data.get_untracked().city
         } else {
@@ -302,22 +353,25 @@ pub fn Desktop() -> impl IntoView {
         opened.set(Some(i));
         daily.set(false);
         date.set(stamp(now() + 3600));
-        if i == 11 {
+        if i == 11 || i == 6 {
             b.read(i, "")
         }
     };
     Effect::new(move |_| {
-        if tab.get()!=1 {catalog.set(false)}
-        if tab.get() == 1 && loaded.get() {
-            for i in [4, 5, 6, 8] {
-                if !hidden(&data.get_untracked(), i) {
+        if tab.get()!=1 && !u.wide.get_untracked() {catalog.set(false)}
+        if loaded.get() {
+            for i in [4, 6, 8, 11] {
+                if pinned(i) || (tab.get() == 1 && i != 11 && !hidden(&data.get_untracked(), i)) {
                     b.read(i, "")
                 }
+            }
+            if pinned(5) || pinned(7) || (tab.get()==1 && data.with_untracked(|d|!hidden(d,5)||!hidden(d,7))) {
+                b.read(5, "")
             }
         }
     });
     set_interval(move||{
-        if tab.get_untracked()==1 && loaded.get_untracked() && data.with_untracked(|d|!hidden(d,6)){b.read(6,"")}
+        if loaded.get_untracked() && (opened.get_untracked()==Some(6) || pinned(6) || (tab.get_untracked()==1 && data.with_untracked(|d|!hidden(d,6)))){b.read(6,"")}
     },Duration::from_millis(1500));
     set_interval(
         move || {
@@ -326,13 +380,11 @@ pub fn Desktop() -> impl IntoView {
             if !loaded.get_untracked() {
                 return;
             }
-            if tab.get_untracked()==1 && t%1800==0 && !hidden(&data.get_untracked(),4){b.read(4,"")}
-            if tab.get_untracked() == 1 && t % 5 == 0 {
-                for i in [8] {
-                    if !hidden(&data.get_untracked(), i) {
-                        b.read(i, "")
-                    }
-                }
+            let visible = |i| pinned(i) || (tab.get_untracked()==1 && data.with_untracked(|d|!hidden(d,i)));
+            if t%1800==0 && visible(4){b.read(4,"")}
+            if t%1800==0 && (pinned(5) || pinned(7)){b.read(5,"")}
+            if t % 5 == 0 && visible(8) {
+                b.read(8, "")
             }
             if data.with_untracked(|d| {
                 d.timers.iter().any(|v| *v <= t)
@@ -373,38 +425,39 @@ pub fn Desktop() -> impl IntoView {
         },
         Duration::from_secs(1),
     );
-    let drop_tile = move |e: leptos::ev::MouseEvent| {
-        if let Some((i, size, x, y)) = drag.get_untracked() {
-            drag.set(None);
-            let unit = (grid.get_untracked().unwrap().client_width() + 12) as f64 / 12.;
-            let dx = ((e.client_x() - x) as f64 / unit).round() as i32;
-            let dy = ((e.client_y() - y) as f64 / unit).round() as i32;
-            let d = data.get_untracked();
-            let mut r = d.layout.tiles[i];
-            let k = if size { 2 } else { 0 };
-            r[k] += dx;
-            r[k + 1] += dy;
-            if valid(&d, i, r) {
-                b.change(|d| d.layout.tiles[i] = r)
-            } else {
-                notify("Карточка выходит за сетку или пересекает соседнюю".into())
-            }
+    let commit_layout = move |e: leptos::ev::Event| {
+        if !edit.get_untracked() {return}
+        let Ok(tiles) = serde_json::from_str::<[[i32;4];12]>(&event_target_value(&e)) else {return};
+        let mut next = data.get_untracked();
+        next.layout.tiles = tiles;
+        if tiles.iter().enumerate().all(|(i,&r)|hidden(&next,i) || valid(&next,i,r)) {
+            b.change(|d| d.layout.tiles = tiles)
         }
     };
     view! {
-    <div class="screen" hidden=move||tab.get()!=1 on:mouseup=drop_tile on:mouseleave=move |_|drag.set(None)>
+    <div class="screen desktop" hidden=move||tab.get()!=1>
+    <input type="hidden" id="commit-layout" on:change=commit_layout/>
     <div class="rail"><button id="open-catalog" title="Каталог" on:click=move |_|catalog.update(|v|*v=!*v)><i>""</i></button><button title="Редактор сетки" class:active=edit on:click=move |_|edit.update(|e|*e=!*e)><i>""</i></button><button title="Параметры" on:click=move |_|open(13)><i>""</i></button></div>
     <aside class="catalog glass" class:expanded=catalog inert=move||(!catalog.get()).then_some("")><button on:click=move |_|catalog.set(false)><i>""</i><strong>"Рабочий стол"</strong></button>
-    <button on:click=move |_|{edit.update(|v|*v=!*v);catalog.set(false)}><i>""</i>"Редактировать"</button>
+    <button class="dock-edit" title="Изменить раскладку" class:active=edit on:click=move |_|edit.update(|e|*e=!*e)><i>{move||if edit.get(){""}else{""}}</i></button>
+    <div class="pin-tabs"><button class:active=windows on:click=move |_|windows.set(true)>"Windows"</button><button class:active=move||!windows.get() on:click=move |_|windows.set(false)>"В AI Mate"</button></div>
+    <div class="pin-list" hidden=move||!windows.get()>
+    <small>"Закрепить на рабочем столе Windows"</small>
+    {NAMES.into_iter().enumerate().map(|(i,name)|view!{
+        <button data-pin=i disabled=move||!loaded.get() on:click=move |_|if !pinned(i){b.read(i,"")}><i>{GLYPHS[i]}</i>{name}</button>
+    }).collect_view()}
+    </div>
+    <div class="pin-list" hidden=windows>
+    <button on:click=move |_|{edit.update(|v|*v=!*v);if !u.wide.get_untracked(){catalog.set(false)}}><i>""</i>{move||if edit.get(){"Готово"}else{"Редактировать"}}</button>
     <button on:click=move |_|open(13)><i>""</i>"Настройка виджетов"</button><hr/><small>"Добавить виджеты"</small>
-    {NAMES.into_iter().enumerate().map(|(i,name)|view!{<button hidden=move||!data.with(|d|hidden(d,i)) on:click=move |_|{b.change(|d|toggle(d,i));b.read(i,"")}><i>""</i>{name}</button>}).collect_view()}
+    {NAMES.into_iter().enumerate().map(|(i,name)|view!{<button hidden=move||!data.with(|d|hidden(d,i)) on:click=move |_|toggle_widget(i)><i>""</i>{name}</button>}).collect_view()}
     <small hidden=move||data.with(|d|(0..12).any(|i|hidden(d,i)))>"Все виджеты на столе"</small><small>"На рабочем столе"</small>
     {NAMES.into_iter().enumerate().map(|(i,name)|view!{<button hidden=move||data.with(|d|hidden(d,i)) on:click=move |_|b.change(|d|toggle(d,i))><i>""</i>{name}</button>}).collect_view()}
-    </aside>
-    <button class="scrim" hidden=move||!catalog.get() on:click=move |_|catalog.set(false) aria-label="Закрыть панель"></button><div class="board"><div class="tiles" node_ref=grid>
+    </div></aside>
+    <button class="scrim" hidden=move||!catalog.get() on:click=move |_|catalog.set(false) aria-label="Закрыть панель"></button><div class="board"><div class="tiles" node_ref=grid class:arranging=edit data-layout=move||data.with(|d|serde_json::to_string(&d.layout.tiles).unwrap_or_default())>
     {(0..12usize).map(|i|view!{
+    <button hidden data-open-widget=i on:click=move |_|{u.go(1);open(i)}></button>
     <div class="tile glass" data-widget=i class:editing=edit hidden=move||data.with(|d|hidden(d,i)) style=move||{let [x,y,w,h]=data.with(|d|d.layout.tiles[i]);format!("grid-column:{} / span {w};grid-row:{} / span {h}",x+1,y+1)}
-    on:mousedown=move|e|{if edit.get(){drag.set(Some((i,false,e.client_x(),e.client_y())))}}
     on:click=move |_|if !edit.get(){open(i)}>
     <strong hidden=move||matches!(i,8|9)&&!edit.get()><i>{GLYPHS[i]}</i><span>{move||if matches!(i,5|7){data.with(|d|d.layout.pairs[usize::from(i==7)].join(" / "))}else if i==4{widgets::city(b)}else{NAMES[i].into()}}</span>
     <small hidden=i!=0>{move||data.with(|d|d.notes.len())}</small>
@@ -413,22 +466,22 @@ pub fn Desktop() -> impl IntoView {
     <button hidden=move||!edit.get() on:click=move |_|b.change(|d|toggle(d,i))>"×"</button><small hidden=edit>"›"</small></strong>
     {widgets::content(b,i)}
     <button class="pill" hidden=i!=0 on:click=move |e|{e.stop_propagation();open(0);creating.set(true)}> "+ Новая заметка"</button>
-    <span class="resize" hidden=move||!edit.get() on:mousedown=move |e|{e.stop_propagation();drag.set(Some((i,true,e.client_x(),e.client_y())))}>"◢"</span>
+    <span class="resize" hidden=move||!edit.get()>"◢"</span>
     </div>
     }).collect_view()}</div></div>
     {move||opened.get().map(|i|{
     let add=move |_|{
     let s=text.get_untracked().trim().to_owned();let j=index.get_untracked();let when=date.get_untracked();
     if s.is_empty()&&i!=4{return}
+    if i==3 && (when.len()!=16 || when.get(11..13).and_then(|h|h.parse::<u8>().ok()).is_none_or(|h|h>23)){notify("Укажите время от 00:00 до 23:59".into());return}
     let at=Date::parse(&when);
     if matches!(i,2|3)&&(!at.is_finite()||when.len()<10){notify("Укажите дату".into());return}
-    if i==9&&!matches!(s.parse::<i64>(),Ok(1..=525600)){notify("Задайте время в минутах".into());return}
     b.change(|d|{match i{
     0=>if let Some(j)=j{d.notes[j]=s}else{d.notes.push(s)},
     1=>if let Some(j)=j{d.tasks[j].0=s}else{d.tasks.push((s,false));d.groups.push(b.list.get_untracked())},
     2=>{let item=(when[..10].to_owned(),s);if let Some(j)=j{d.events[j]=item}else{d.events.push(item)}},
     3=>{let item=((at/1000.)as i64,s);if let Some(j)=j{d.alarms[j]=item;d.daily[j]=daily.get_untracked()}else{d.alarms.push(item);d.off.push(false);d.daily.push(daily.get_untracked())}},
-    4=>d.city=s,9=>d.timers.push(now()+60*s.parse::<i64>().unwrap()),_=>()
+    4=>d.city=s,_=>()
     }});
     if i==4{b.read(4,"")}else{text.set(String::new())}index.set(None);creating.set(!matches!(i,0..=3));
     };
@@ -441,16 +494,35 @@ pub fn Desktop() -> impl IntoView {
     <button on:click=move |_|{text.set(String::new());b.change(|d|d.city.clear());b.read(4,"auto")}>"Геолокация Windows"</button>
     </div></details><button title="Обновить" on:click=move |_|b.read(4,"refresh")><i>""</i></button></div>
     <div><button hidden=move||!matches!(i,0..=3) on:click=move |_|{creating.set(true);index.set(None);text.set(String::new())}>"＋"</button><button title="Закрыть" on:click=move |_|opened.set(None)>"×"</button></div></div>
-    {if i==4{widgets::forecast(b)}else if i==12{view!{<div class="profiles">{NAMES.into_iter().enumerate().map(|(j,n)|view!{<button class:active=move||!data.with(|d|hidden(d,j)) on:click=move |_|b.change(|d|toggle(d,j))>{n}</button>}).collect_view()}</div>}.into_any()}
-    else if i==13{view!{
+    {if i==4{widgets::forecast(b)}else if i==6{instruments::computer(b).into_any()}else if i==9{instruments::clock(b,true).into_any()}else if i==10{mail::panel().into_any()}else if matches!(i,5|7){
+    let pair=move||data.with(|d|d.layout.pairs[usize::from(i==7)].clone());
+    view!{
+    <mate-market pair=move||pair().join("-") price=move||{
+        let [a,z]=pair();
+        b.rates.with(|v|{let rate=|k:&str|v[k].as_str()?.parse::<f64>().ok();(move||Some(rate(&z)?/rate(&a)?))().unwrap_or_default().to_string()})
+    } quotes=move||data.with(|d|serde_json::to_string(&d.quotes.get(&pair().join("-"))).unwrap_or_default())></mate-market>
+    <div class="market-actions"><button on:click=move |_|b.read(i,"refresh")><i>""</i>"Обновить"</button>
+    <button on:click=move |_|{
+        let current=pair().join("/");
+        let codes=b.rates.with_untracked(|v|v.as_object().map(|m|m.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default());
+        spawn_local(async move{if let Some(value)=choose_pair(&current,&codes).await.as_string(){
+            let codes:Vec<_>=value.split('/').map(|s|s.trim().to_ascii_uppercase()).collect();
+            if codes.len()!=2 || codes[0]==codes[1] || !codes.iter().all(|s|(1..=12).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_alphanumeric())){
+                notify("Укажите две валюты через /, например EUR/USD".into());return
+            }
+            b.change(|d|d.layout.pairs[usize::from(i==7)]=[codes[0].clone(),codes[1].clone()]);b.read(i,"")
+        }})
+    }>"Выбрать пару"</button></div>
+    }.into_any()}else if i==13{view!{
+    <div class="profiles">{NAMES.into_iter().enumerate().map(|(j,n)|view!{<button class:active=move||!data.with(|d|hidden(d,j)) on:click=move |_|toggle_widget(j)>{n}</button>}).collect_view()}</div>
     {["Процессор","Память","Видеокарта","Температура и видеопамять"].into_iter().enumerate().map(|(j,label)|view!{
     <label class="row">{label}<input type="checkbox" prop:checked=move||!data.with(|d|d.sensors[j]) on:change=move |_|b.change(|d|d.sensors[j]=!d.sensors[j])/></label>
     }).collect_view()}
-    <p>"В редакторе перемещайте карточки мышью. Тяните за угол для изменения размера."</p><button class="pill" on:click=move |_|b.change(|d|{d.layout=Layout::default();d.hidden=[false;7]})>"Сбросить сетку"</button>}.into_any()}
+    <p>"Перетащите карточку на соседнюю, чтобы поменять их местами. Тяните за угол для изменения размера. Esc отменяет перемещение."</p><button class="pill" on:click=move |_|b.change(|d|{d.layout=Layout::default();d.hidden=[false;7]})>"Сбросить сетку"</button>}.into_any()}
     else{view!{
     <div class="profiles list-picker" hidden=i!=1>{move||std::iter::once("Мои задачи".into()).chain(data.get().lists).enumerate().map(|(j,n)|view!{
     <button class:active=move||b.list.get()==j on:click=move |_|{index.set(None);text.set(String::new());b.list.set(j)}>{n}</button>}).collect_view()}
-    <button on:click=move |_|if let Ok(Some(name))=web_sys::window().unwrap().prompt_with_message("Название списка"){if !name.trim().is_empty(){b.change(|d|{d.lists.push(name);b.list.set(d.lists.len())})}}> "＋ Добавить список"</button></div>
+    <button on:click=move |_|spawn_local(async move{if let Some(name)=mate_dialog("Название списка","","list").await.as_string(){b.change(|d|{d.lists.push(name);b.list.set(d.lists.len())})}})> "＋ Добавить список"</button></div>
     <div class="side-notes" hidden=i!=0><button class="pill" on:click=move |_|{index.set(None);text.set(String::new());creating.set(true)}>"＋ Новая заметка"</button>{move||data.get().notes.into_iter().enumerate().rev().map(|(j,n)|{let name=n.lines().next().unwrap_or_default().to_owned();view!{<button class:active=move||index.get()==Some(j) on:click=move |_|{index.set(Some(j));text.set(n.clone());creating.set(true)}>{name}</button>}}).collect_view()}</div>
     <div class="sheet">
     <div class="widget-focus" hidden=!matches!(i,4..=8|11)>{if matches!(i,4..=8|11){widgets::content(b,i)}else{().into_any()}}</div>
@@ -458,7 +530,7 @@ pub fn Desktop() -> impl IntoView {
     <div class="sheet-empty" hidden=move||creating.get()||!matches!(i,0..=3)||(i!=0&&!b.text(i).is_empty())>
     <span>{["Чистый лист. Добавь первую заметку — я запомню.","В этом списке пусто — можно выдохнуть.","Ничего не запланировано","Напоминаний пока нет — я наготове."].get(i).copied().unwrap_or_default()}</span></div>
     <button class="pill add-row" hidden=move||creating.get()||!matches!(i,0..=3) on:click=move |_|{creating.set(true);index.set(None);text.set(String::new())}>{["+ Новая заметка","+ Добавить задачу","+ Новое событие","+ Напоминание"].get(i).copied().unwrap_or_default()}</button>
-    <div hidden=move||!matches!(i,0..=4|9)||!creating.get()>
+    <div hidden=move||!matches!(i,0..=4)||!creating.get()>
     {if i==2{view!{<div class="week">{move||{
         let raw=date.get();let d=if raw.is_empty(){Date::new_0()}else if raw.len()==10{Date::new(&JsValue::from_str(&format!("{raw}T12:00")))}else{Date::new(&JsValue::from_str(&raw))};let first=first_day();
         let delta=(7+d.get_day()-first)%7;
@@ -471,41 +543,39 @@ pub fn Desktop() -> impl IntoView {
             view!{<button class:active=j==delta on:click=move |_|date.set(value.clone())>{["Вс","Пн","Вт","Ср","Чт","Пт","Сб"][((j+first)%7)as usize]}<b>{num}</b></button>}
         }).collect_view()
     }}</div>}.into_any()}else{().into_any()}}
-    <input hidden=!matches!(i,2|3) type=if i==2{"date"}else{"datetime-local"} prop:value=move||if i==2{date.get().chars().take(10).collect::<String>()}else{date.get()} on:input=move|e|date.set(event_target_value(&e))/>
+    <div class="schedule-fields" hidden=!matches!(i,2|3)>
+    <input type="date" prop:value=move||{date.get().chars().take(10).collect::<String>()} on:input=move|e|{
+        let day=event_target_value(&e);
+        let old=date.get_untracked();
+        date.set(if i==3{format!("{day}T{}",old.split_once('T').map(|v|v.1).unwrap_or("00:00"))}else{day})
+    }/>
+    <input hidden=i!=3 type="text" inputmode="numeric" placeholder="ЧЧ:ММ" aria-label="Время, 24 часа" maxlength="5"
+        prop:value=move||date.get().split_once('T').map(|v|v.1.to_string()).unwrap_or_default()
+        on:input=move |e|{
+            let mut value=event_target_value(&e);
+            if value.len()>=3 && value.bytes().all(|c|c.is_ascii_digit()){value.insert(2,':')}
+            let old=date.get_untracked();
+            date.set(format!("{}T{value}",old.split_once('T').map(|v|v.0).unwrap_or(&old)))
+        }/>
+    </div>
     <label hidden=i!=3><input type="checkbox" prop:checked=daily on:change=move|e|daily.set(event_target_checked(&e))/>" Ежедневно"</label>
-    <textarea rows=if i==0{"6"}else{"1"} placeholder=if i==9{"Минуты"}else if i==4{"Город или геолокация Windows"}else{"Введите текст"} prop:value=text on:input=move|e|text.set(event_target_value(&e))></textarea>
+    <textarea rows=if i==0{"6"}else{"1"} placeholder=if i==4{"Город или геолокация Windows"}else{"Введите текст"} prop:value=text on:input=move|e|text.set(event_target_value(&e))></textarea>
     <button hidden=move||i!=0||index.get().is_none() on:click=move |_|{if let Some(j)=index.get_untracked(){b.change(|d|remove(d,0,j));index.set(None);text.set(String::new());creating.set(false)}}>"Удалить"</button>
-    <button class="primary" on:click=add>{move||if i==9{"Запустить"}else if index.get().is_some()||i==4{"Сохранить"}else{"+ Добавить"}}</button></div>
+    <button class="primary" on:click=add>{move||if index.get().is_some()||i==4{"Сохранить"}else{"+ Добавить"}}</button></div>
     {move||{let d=data.get();let rows:Vec<(usize,String)>=match i{
     0=>vec![],
     1=>d.tasks.iter().enumerate().filter(|(j,_)|d.groups[*j]==b.list.get()).map(|(j,t)|(j,t.0.clone())).collect(),
     2=>d.events.iter().map(|t|format!("{}  {}",t.0,t.1)).enumerate().collect(),
     3=>d.alarms.iter().map(|t|format!("{}  {}",stamp(t.0),t.1)).enumerate().collect(),
-    9=>d.timers.iter().map(|t|format!("{} с",t-b.tick.get())).enumerate().collect(),_=>vec![]};
+    _=>vec![]};
     rows.into_iter().rev().map(|(j,label)|view!{
     <div class="row record" class:done=i==1&&d.tasks[j].1><button hidden=!matches!(i,1|3) on:click=move |_|b.change(|d|if i==1{d.tasks[j].1=!d.tasks[j].1}else{d.off[j]=!d.off[j]})>{if i==1&&d.tasks[j].1||i==3&&!d.off[j]{"☑"}else{"☐"}}</button>
     <button on:click=move |_|{let d=data.get_untracked();index.set(Some(j));creating.set(true);text.set(match i{0=>d.notes[j].clone(),1=>d.tasks[j].0.clone(),2=>{date.set(d.events[j].0.clone());d.events[j].1.clone()},3=>{date.set(stamp(d.alarms[j].0));daily.set(d.daily[j]);d.alarms[j].1.clone()},_=>String::new()})}>{label}</button>
     <button on:click=move |_|{b.change(|d|remove(d,i,j));index.set(None);text.set(String::new())}>"×"</button></div>
     }).collect_view()}}
-    <div hidden=!matches!(i,5|7)>
-    {[7,30,90].into_iter().map(|days|view!{<button class:active=move||period.get()==days on:click=move |_|{
-    period.set(days);graph.set(vec![]);
-    let pair=data.get_untracked().layout.pairs[usize::from(i==7)].clone();
-    spawn_local(async move{
-    let mut points=work::<Vec<f64>>(Input{text:pair[0].clone(),arg:pair[1].clone(),id:days,..op("chart")}).await.unwrap_or_default();
-    if points.len()<2{points=data.with_untracked(|d|d.quotes.get(&pair.join("-")).into_iter().flatten().filter(|p|p.0>now()-days*86400).map(|p|p.1).collect())}
-    if period.get_untracked()==days{graph.set(points)}
-    })
-    }>{days}" д"</button>}).collect_view()}
-    {move||{let g=graph.get();if g.len()<2{return view!{<small>"Недостаточно данных"</small>}.into_any()}
-    let lo=g.iter().copied().fold(f64::INFINITY,f64::min);let hi=g.iter().copied().fold(f64::NEG_INFINITY,f64::max);
-    let points=g.iter().enumerate().map(|(x,y)|format!("{},{}",500*x/(g.len()-1),110.-100.*(y-lo)/(hi-lo).max(0.0000001))).collect::<Vec<_>>().join(" ");
-    view!{<svg viewBox="0 0 500 120"><polyline points=points fill="none" stroke="#8ce5b8" stroke-width="2"/></svg><small>{format!("Мин. {lo:.4} · Макс. {hi:.4}")}</small>}.into_any()
-    }} </div>
     <div class="profiles">
     <button hidden=!matches!(i,4..=8|11) on:click=move |_|b.read(i,"")>"Обновить"</button>
-    <button hidden=!matches!(i,5|7) on:click=move |_|{if let Ok(Some(pair))=web_sys::window().unwrap().prompt_with_message("Валютная пара, например EUR/USD"){if let Some((a,z))=pair.split_once('/'){b.change(|d|d.layout.pairs[usize::from(i==7)]=[a.trim().to_uppercase(),z.trim().to_uppercase()]);b.read(i,"")}}}>"Выбрать пару"</button>
-    {[(10,"gmail","Gmail"),(10,"outlook","Outlook"),(11,"storage","Хранилище"),(11,"cleanup","Рекомендации по очистке")].into_iter().map(|(j,cmd,label)|view!{<button class="pill" hidden=i!=j on:click=move |_|if i==8{b.read(i,cmd)}else{u.run(op(cmd))}>{label}</button>}).collect_view()}</div>
+    {[(11,"storage","Хранилище"),(11,"cleanup","Рекомендации по очистке")].into_iter().map(|(j,cmd,label)|view!{<button class="pill" hidden=i!=j on:click=move |_|if i==8{b.read(i,cmd)}else{u.run(op(cmd))}>{label}</button>}).collect_view()}</div>
     </div>}.into_any()}}
     </div></div>
     }
