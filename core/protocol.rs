@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::provider::Target;
+use crate::provider::{Target, TokenUsage};
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Request {
@@ -44,14 +44,19 @@ pub enum Reply {
     Delta {
         text: String,
     },
+    Reasoning {
+        text: String,
+    },
     Models {
         models: Vec<String>,
     },
     Answer {
         text: String,
         answer: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tokens: Option<u64>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        summary: String,
+        #[serde(flatten)]
+        usage: TokenUsage,
     },
     Error {
         message: String,

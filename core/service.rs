@@ -1,4 +1,5 @@
 use crate::protocol::{Reply, Request};
+use crate::provider::StreamPart;
 use std::io::{self, BufRead, Write};
 
 pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
@@ -76,12 +77,14 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     previous = Some(target.profile.clone());
                 }
                 let text = text.trim().to_owned();
-                let mut emit = |delta: &str| {
-                    if streaming {
-                        let _ = serde_json::to_writer(&mut output, &Reply::Delta { text: delta.into() });
-                        let _ = writeln!(output);
-                        let _ = output.flush();
-                    }
+                let mut emit = |part: StreamPart<'_>| {
+                    let reply = match part {
+                        StreamPart::Answer(s) => Reply::Delta { text: s.into() },
+                        StreamPart::Reasoning(s) => Reply::Reasoning { text: s.into() },
+                    };
+                    let _ = serde_json::to_writer(&mut output, &reply);
+                    let _ = writeln!(output);
+                    let _ = output.flush();
                 };
                 let result = if target.profile.codex {
                     (|| {
@@ -102,18 +105,18 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         session
                             .as_mut()
                             .unwrap()
-                            .ask(&prompt, &attachments, emit)
+                            .ask(&prompt, &attachments, streaming.then_some(&mut emit))
                     })()
                 } else {
                     target.complete(
                         &turns, &format!("{memory}{text}"), &attachments, &last_instruction,
                         streaming.then_some(&mut emit),
-                    )
+                    ).map(|(answer, usage)| (answer, usage, String::new()))
                 };
                 // Rebuild Codex from the original history after injecting private data.
                 if !memory.is_empty() { session = None; }
                 match result {
-                    Ok((answer, tokens)) => {
+                    Ok((answer, usage, summary)) => {
                         turns.push((text.clone(), answer.clone()));
                         if turns.len() > 12 {
                             turns.remove(0);
@@ -122,7 +125,8 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         Reply::Answer {
                             text,
                             answer,
-                            tokens,
+                            summary,
+                            usage,
                         }
                     }
                     Err(message) => {

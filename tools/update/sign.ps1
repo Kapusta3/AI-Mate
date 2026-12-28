@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$version = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+$version = (Get-Content version.txt -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+    (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version -ne $version -or
     !(Select-String -Path desktop/Cargo.toml -SimpleMatch -Pattern "version = `"$version`"" -Quiet)) {
     throw 'Check desktop version'
 }

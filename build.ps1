@@ -31,6 +31,7 @@ $archive = Join-Path $dist $name
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 try {
     & "$editor\build-windows.ps1" -PackageDirectory $engine
+    Copy-Item -LiteralPath "$PSScriptRoot\version.txt" -Destination $package
     if ($release -and $env:GITHUB_REPOSITORY) {
         Copy-Item "$PSScriptRoot\tools\update\update.ps1","$PSScriptRoot\tools\update\public.xml" -Destination $package
         @{repository=$env:GITHUB_REPOSITORY} | ConvertTo-Json | Set-Content "$package\channel.json" -Encoding ascii

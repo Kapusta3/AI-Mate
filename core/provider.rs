@@ -208,18 +208,48 @@ fn parse_json(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|_| "Сервер вернул некорректный JSON".into())
 }
 
+/// Output tokens include reasoning. Missing detail is different from zero reasoning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    #[serde(default, rename = "tokens", skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(default, rename = "reasoning_tokens", skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<u64>,
+}
+
+impl TokenUsage {
+    fn update_http(&mut self, usage: &Value) {
+        if let Some(total) = usage["completion_tokens"].as_u64() {
+            self.total = Some(total);
+        }
+        if let Some(reasoning) = usage["completion_tokens_details"]["reasoning_tokens"].as_u64() {
+            self.reasoning = Some(reasoning);
+        }
+    }
+}
+
+pub(crate) enum StreamPart<'a> {
+    Answer(&'a str),
+    Reasoning(&'a str),
+}
+
+fn reasoning_text(message: &Value) -> Option<&str> {
+    ["reasoning_content", "reasoning"].into_iter()
+        .find_map(|field| message[field].as_str().filter(|s| !s.is_empty()))
+}
+
 #[derive(Default)]
 struct ChatStream {
     received: bool,
     done: bool,
     finished: bool,
     answer: String,
-    tokens: Option<u64>,
+    usage: TokenUsage,
     error: Option<String>,
 }
 
 impl ChatStream {
-    fn read(&mut self, line: &str, emit: &mut dyn FnMut(&str)) {
+    fn read(&mut self, line: &str, emit: &mut dyn FnMut(StreamPart<'_>)) {
         let Some(data) = line.strip_prefix("data:").map(str::trim) else { return };
         if self.done || self.error.is_some() || data.is_empty() {
             return;
@@ -240,18 +270,19 @@ impl ChatStream {
                 return;
             }
         };
-        if let Some(tokens) = chunk["usage"]["completion_tokens"].as_u64() {
-            self.tokens = Some(tokens);
-        }
+        self.usage.update_http(&chunk["usage"]);
         let choice = &chunk["choices"][0];
+        if let Some(text) = reasoning_text(&choice["delta"]) {
+            emit(StreamPart::Reasoning(text));
+        }
         if let Some(delta) = choice["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
             self.answer.push_str(delta);
-            emit(delta);
+            emit(StreamPart::Answer(delta));
         }
         self.finished |= choice["finish_reason"].is_string();
     }
 
-    fn finish(self) -> Result<(String, Option<u64>), String> {
+    fn finish(self) -> Result<(String, TokenUsage), String> {
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -261,20 +292,19 @@ impl ChatStream {
         if self.answer.trim().is_empty() {
             return Err("Модель вернула пустой ответ".into());
         }
-        Ok((self.answer.trim().into(), self.tokens))
+        Ok((self.answer.trim().into(), self.usage))
     }
 }
 
 impl Target {
     /// One independent request, with no chat history, streaming or companion persona.
     pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
-        let (answer, _) = if self.profile.codex {
+        if self.profile.codex {
             crate::codex_session::Session::start(&self.profile.model, &self.profile.effort, instruction)?
-                .ask(text, &[], |_| {})?
+                .ask(text, &[], None).map(|(answer, ..)| answer)
         } else {
-            self.chat(&[], text, &[], instruction)?
-        };
-        Ok(answer)
+            self.chat(&[], text, &[], instruction).map(|(answer, _)| answer)
+        }
     }
 
     fn http(&self, path: &str, body: Option<Value>, on_line: impl FnMut(&str)) -> Result<String, String> {
@@ -364,6 +394,7 @@ impl Target {
         instruction: &str,
     ) -> Result<(String, Option<u64>), String> {
         self.complete(turns, text, files, instruction, None)
+            .map(|(answer, usage)| (answer, usage.total))
     }
 
     pub(crate) fn complete(
@@ -372,8 +403,8 @@ impl Target {
         text: &str,
         files: &[(String, String)],
         instruction: &str,
-        mut emit: Option<&mut dyn FnMut(&str)>,
-    ) -> Result<(String, Option<u64>), String> {
+        mut emit: Option<&mut dyn FnMut(StreamPart<'_>)>,
+    ) -> Result<(String, TokenUsage), String> {
         let mut messages = vec![];
         if !instruction.is_empty() {
             messages.push(json!({"role":"system","content":instruction}));
@@ -427,19 +458,45 @@ impl Target {
         }
         // Some compatible servers ignore stream=true and return one JSON object.
         let response = parse_json(&body)?;
+        if let (Some(callback), Some(text)) = (emit, reasoning_text(&response["choices"][0]["message"])) {
+            callback(StreamPart::Reasoning(text));
+        }
         let answer = response["choices"][0]["message"]["content"].as_str().unwrap_or_default();
         if answer.trim().is_empty() {
             return Err("Модель вернула пустой ответ".into());
         }
-        Ok((
-            answer.trim().into(),
-            response["usage"]["completion_tokens"].as_u64(),
-        ))
+        let mut usage = TokenUsage::default();
+        usage.update_http(&response["usage"]);
+        Ok((answer.trim().into(), usage))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn streaming_keeps_reasoning_separate_from_answer() {
+        let mut stream = ChatStream::default();
+        let mut text = String::new();
+        let mut reasoning = String::new();
+        for line in [
+            r#"data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"Ответ"}}]}"#,
+            r#"data: {"choices":[],"usage":{"completion_tokens":345,"completion_tokens_details":{"reasoning_tokens":332}}}"#,
+            "data: [DONE]",
+        ] {
+            stream.read(line, &mut |part| match part {
+                StreamPart::Answer(s) => text.push_str(s),
+                StreamPart::Reasoning(s) => reasoning.push_str(s),
+            });
+        }
+        let (answer, usage) = stream.finish().unwrap();
+        assert_eq!(text, "Ответ");
+        assert_eq!(reasoning, "hidden");
+        assert_eq!(answer, text);
+        assert_eq!(usage.total, Some(345));
+        assert_eq!(usage.reasoning, Some(332));
+    }
+
     #[test]
     fn catalog_retains_levels() {
         let v = catalog(

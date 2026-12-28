@@ -1,4 +1,4 @@
-use crate::provider::{check_login, codex};
+use crate::provider::{check_login, codex, StreamPart, TokenUsage};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -36,6 +36,54 @@ fn options(model: &str, instruction: &str) -> Value {
         params["model"] = json!(model.trim());
     }
     params
+}
+
+// Codex can send a summary as deltas, as a completed item, or both.
+#[derive(Default)]
+struct Summaries {
+    parts: Vec<(String, u64, String)>,
+}
+
+impl Summaries {
+    fn push(&mut self, id: &str, index: u64, text: &str, emit: &mut dyn FnMut(StreamPart<'_>)) {
+        if text.is_empty() { return; }
+        if let Some((_, _, current)) = self.parts.iter_mut().find(|(key,n,_)| key==id && *n==index) {
+            current.push_str(text);
+        } else {
+            if !self.parts.is_empty() { emit(StreamPart::Reasoning("\n\n")); }
+            self.parts.push((id.to_owned(), index, text.to_owned()));
+        }
+        emit(StreamPart::Reasoning(text));
+    }
+
+    fn completed(&mut self, item: &Value, emit: &mut dyn FnMut(StreamPart<'_>)) {
+        let Some(id) = item["id"].as_str() else { return };
+        let Some(parts) = item["summary"].as_array() else { return };
+        for (i, part) in parts.iter().enumerate() {
+            let Some(text) = part.as_str().filter(|s| !s.trim().is_empty()) else { continue };
+            if let Some((_, _, current)) = self.parts.iter_mut().find(|(key,n,_)| key==id && *n==i as u64) {
+                if let Some(suffix) = text.strip_prefix(current.as_str()).filter(|s| !s.is_empty()) {
+                    emit(StreamPart::Reasoning(suffix));
+                }
+                if !current.starts_with(text) {
+                    *current = text.to_owned();
+                }
+            } else {
+                self.push(id, i as u64, text, emit);
+            }
+        }
+    }
+
+    fn finish(mut self, turn: &Value, emit: Option<&mut dyn FnMut(StreamPart<'_>)>) -> String {
+        if let Some(callback) = emit {
+            for item in turn["items"].as_array().into_iter().flatten() {
+                if item["type"] == "reasoning" {
+                    self.completed(item, callback);
+                }
+            }
+        }
+        self.parts.into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join("\n\n")
+    }
 }
 
 impl Session {
@@ -91,7 +139,7 @@ impl Session {
         };
         session.rpc(
             "initialize",
-            json!({"clientInfo":{"name":"ai_mate","version":"0.1.0"}}),
+            json!({"clientInfo":{"name":"ai_mate","version":env!("CARGO_PKG_VERSION")}}),
         )?;
         session.write(json!({"method":"initialized"}))?;
         let result = session.rpc("thread/start", options(model, instruction))?;
@@ -125,6 +173,9 @@ impl Session {
         Ok(event)
     }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.rpc_with_events(method, params, |_| {})
+    }
+    fn rpc_with_events(&mut self, method: &str, params: Value, mut on_event: impl FnMut(Value)) -> Result<Value, String> {
         self.id += 1;
         self.write(json!({"id":self.id,"method":method,"params":params}))?;
         let end = Instant::now() + Duration::from_secs(30);
@@ -136,15 +187,16 @@ impl Session {
                 }
                 return Ok(v["result"].clone());
             }
+            on_event(v);
         }
     }
     pub fn ask(
         &mut self,
         text: &str,
         files: &[(String, String)],
-        mut emit: impl FnMut(&str),
-    ) -> Result<(String, Option<u64>), String> {
-        let mut tokens = None;
+        mut emit: Option<&mut dyn FnMut(StreamPart<'_>)>,
+    ) -> Result<(String, TokenUsage, String), String> {
+        let mut usage = TokenUsage::default();
         let mut input = vec![json!({"type":"text","text":text})];
         for (_, url) in files {
             if !url.starts_with("data:image/") {
@@ -156,23 +208,48 @@ impl Session {
         if !self.effort.is_empty() {
             params["effort"] = json!(self.effort);
         }
-        let turn = self.rpc("turn/start", params)?;
+        if emit.is_some() && self.effort != "none" {
+            params["summary"] = json!("auto");
+        }
+        let mut summaries = Summaries::default();
+        // A notification can race the turn/start response. Filter it by turn ID once known.
+        let mut early = std::collections::VecDeque::new();
+        let turn = self.rpc_with_events("turn/start", params, |v| early.push_back(v))?;
         let end = Instant::now() + Duration::from_secs(180);
         let mut answer = String::new();
         loop {
-            let v = self.next(end)?;
+            let v = match early.pop_front() {
+                Some(v) => v,
+                None => self.next(end)?,
+            };
             let p = &v["params"];
             if p["threadId"] != self.thread {
                 continue;
             }
             match v["method"].as_str().unwrap_or_default() {
                 "thread/tokenUsage/updated" if p["turnId"] == turn["turn"]["id"] => {
-                    tokens = p["tokenUsage"]["last"]["outputTokens"].as_u64();
+                    let last = &p["tokenUsage"]["last"];
+                    usage.total = last["outputTokens"].as_u64();
+                    usage.reasoning = last["reasoningOutputTokens"].as_u64();
+                }
+                "item/reasoning/summaryTextDelta" if p["turnId"] == turn["turn"]["id"] => {
+                    if let (Some(callback), Some(id), Some(text)) =
+                        (emit.as_deref_mut(), p["itemId"].as_str(), p["delta"].as_str())
+                    {
+                        summaries.push(id, p["summaryIndex"].as_u64().unwrap_or_default(), text, callback);
+                    }
+                }
+                "item/completed" if p["turnId"] == turn["turn"]["id"] && p["item"]["type"] == "reasoning" => {
+                    if let Some(callback) = emit.as_deref_mut() {
+                        summaries.completed(&p["item"], callback);
+                    }
                 }
                 "item/agentMessage/delta" if p["turnId"] == turn["turn"]["id"] => {
                     if let Some(delta) = p["delta"].as_str() {
                         answer.push_str(delta);
-                        emit(delta)
+                        if let Some(callback) = emit.as_deref_mut() {
+                            callback(StreamPart::Answer(delta));
+                        }
                     }
                 }
                 "item/completed"
@@ -189,11 +266,40 @@ impl Session {
                             .unwrap_or("Codex не вернул ответ")
                             .into());
                     }
-                    return Ok((answer, tokens));
+                    return Ok((answer, usage, summaries.finish(&p["turn"], emit)));
                 }
                 _ => {}
             }
         }
+    }
+}
+
+#[test]
+fn summaries_are_not_duplicated_or_mixed_with_content() {
+    let mut parts = Summaries::default();
+    let mut text = String::new();
+    let mut emit = |part: StreamPart<'_>| match part {
+        StreamPart::Reasoning(s) => text.push_str(s),
+        StreamPart::Answer(_) => panic!("unexpected answer"),
+    };
+    parts.push("a", 0, "On", &mut emit);
+    parts.completed(&json!({"id":"a","summary":["One","Two"],"content":["private"]}), &mut emit);
+    let turn = json!({"items":[
+        {"type":"reasoning","id":"a","summary":["One","Two"]},
+        {"type":"agentMessage","id":"other","text":"Answer"},
+        {"type":"reasoning","id":"b","summary":["Three"]}
+    ]});
+    let saved = parts.finish(&turn, Some(&mut emit));
+    assert_eq!(text, "One\n\nTwo\n\nThree");
+    assert_eq!(saved, text);
+}
+
+#[test]
+fn summary_only_in_final_turn_or_absent() {
+    let mut emit = |_: StreamPart<'_>| {};
+    for (parts, expected) in [(json!([]), ""), (json!(["Final only"]), "Final only")] {
+        let turn = json!({"items":[{"id":"r","type":"reasoning","summary":parts}]});
+        assert_eq!(Summaries::default().finish(&turn, Some(&mut emit)), expected);
     }
 }
 

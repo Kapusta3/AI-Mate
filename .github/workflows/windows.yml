@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $v = (Get-Content version.txt -Raw).Trim()
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
           if ($LASTEXITCODE) { throw 'Cannot list releases' }

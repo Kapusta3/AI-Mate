@@ -3,7 +3,7 @@ window.mateSet=(key,value)=>localStorage.setItem(key,value);
 window.sendChat=async(input,onDelta)=>{
   const {Channel,invoke}=window.__TAURI__.core;
   const deltas=new Channel();
-  deltas.onmessage=onDelta;
+  deltas.onmessage=({result,text})=>onDelta(result,text);
   try {
     return await invoke("send_message",{input,deltas});
   } finally {

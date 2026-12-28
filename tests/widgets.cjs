@@ -5,21 +5,41 @@ const { chromium } = require("playwright-core");
 
 function fixtures(source) {
   const rates={USD:"1", RUB:"82", EUR:"0.92", BTC:"0.00002"};
-  const empty={chats:[],id:0,previews:[],turns:[],draft:"",stats:[]};
+  const empty={chats:[],id:0,previews:[],turns:[],draft:""};
+  let chats=[[7,"Старый чат"],[8,"Черновик"]];
   let prefs={name:"Альма",instruction:"Тест",general:{}};
+  let active={name:"Local",url:"http://127.0.0.1:1234/v1",model:"google/gemma-4-e4b",effort:"",codex:false,remember:false};
+  const profiles=[active,{...active,name:"Codex",url:"",codex:true,model:"gpt-test"}];
   window.__TAURI__={core:{Channel:class {},invoke:async(cmd,{input,deltas}={})=>{
     if(cmd==="updates")return ["0.1.1",false,"IDLE"];
-    if(cmd==="settings")return {profiles:[],active:{name:"",url:"",model:"",codex:false,remember:false}};
+    if(cmd==="models")return input.config.codex
+      ? [["gpt-test",["low","medium","high","xhigh","max"]],["gpt-other",["none","low","medium"]]]
+      : [[input.config.model,[]]];
+    if(cmd==="apply"){
+      active=input.config;
+      profiles[profiles.findIndex(p=>p.name===active.name)]=active;
+    }
+    if(cmd==="settings"||cmd==="apply")return {profiles,active};
     if(cmd==="open_chat")return empty;
     if(cmd==="send_message"){
-      deltas.onmessage("Первая");
+      deltas.onmessage({result:"reasoning",text:"Проверка "});
+      deltas.onmessage({result:"reasoning",text:"данных"});
       await new Promise(resolve=>window.continueChat=resolve);
-      deltas.onmessage(" часть");
+      deltas.onmessage({result:"delta",text:"Первая"});
       await new Promise(resolve=>window.continueChat=resolve);
-      return {...empty,turns:[[input.text,"Первая часть"]],stats:[[250,2]]};
+      deltas.onmessage({result:"delta",text:" часть"});
+      await new Promise(resolve=>window.continueChat=resolve);
+      return {...empty,id:7,chats,turns:[["Старый чат","Архив"],["Обычный режим","Тест"],[input.text,"Первая часть"]],
+        models:["gpt-test","gpt-test","google/gemma-4-e4b"],
+        reasoning:[{text:"",summary:true,ms:null},{text:"Краткий план",summary:true,ms:600},
+          {text:"Проверка данных",summary:false,ms:1720}]};
     }
     if(cmd==="background")return [];
     switch(input?.op){
+      case "rename":
+        return chats=chats.map(([id,name])=>[id,id===input.id?input.text:name]);
+      case "delete":
+        return chats=chats.filter(([id])=>id!==input.id);
       case "prefs":
         if(input.prefs){
           if(!input.prefs.name)throw "Укажите имя";
@@ -85,12 +105,57 @@ function fixtures(source) {
     await page.locator(".compose-line textarea").fill("Тест");
     await page.locator(".send").click();
     const live=page.locator(".live");
+    const thought=page.locator(".thought");
+    await thought.locator("summary").filter({hasText:"Думаю"}).click();
+    assert.equal(await thought.locator(".thought-stream").innerText(),"Проверка данных");
+    await page.evaluate(()=>window.continueChat());
     await live.filter({hasText:/^Первая$/}).waitFor();
     await page.evaluate(()=>window.continueChat());
     await live.filter({hasText:/^Первая часть$/}).waitFor();
     await page.evaluate(()=>window.continueChat());
     await page.locator(".answer").getByText("Первая часть").waitFor();
     assert.equal(await live.isVisible(),false);
+    assert.equal(await page.locator(".thread .meta").count(),0);
+    assert.doesNotMatch(await page.locator(".thread").innerText(),/ток\.|Альма ·/);
+    const notices=page.locator(".thread .model-notice");
+    assert.equal(await notices.count(),1);
+    assert.match(await notices.first().innerText(),/google\/gemma-4-e4b/);
+    assert.equal(await thought.count(),2);
+    assert.equal(await thought.last().locator("div").isVisible(),false);
+    await thought.last().locator("summary").filter({hasText:"Думала 1.7 с"}).click();
+    assert.equal(await thought.last().locator("div").innerText(),"Проверка данных");
+    await thought.first().locator("summary").filter({hasText:"Краткое изложение"}).click();
+    assert.equal(await thought.first().locator("div").innerText(),"Краткий план");
+    assert.equal(await page.locator(".answer").last().innerText(),"Первая часть");
+    assert.equal(await page.getByText("Пояснить ответ",{exact:true}).count(),0);
+    assert.equal(await page.locator(".answer-actions").first().locator("button:visible").count(),1);
+    const composer=page.locator(".compose-line textarea");
+    const rows=page.locator(".drawer .chat-row");
+    const dialog=page.locator("dialog.mate-dialog[open]");
+    await composer.fill("Неотправленный текст");
+    await page.locator('.rail [title="История"]').click();
+    await rows.last().getByLabel("Переименовать чат").click();
+    assert.equal(await dialog.locator("input").inputValue(),"Черновик");
+    await dialog.locator("input").fill("   ");
+    await dialog.getByText("Сохранить").click();
+    await dialog.getByText("Введите название").waitFor();
+    await dialog.locator("input").fill("  Планы  ");
+    await dialog.locator("input").press("Enter");
+    await rows.last().getByText("Планы",{exact:true}).waitFor();
+    await rows.last().getByLabel("Удалить чат").click();
+    await dialog.getByText("Удалить чат «Планы»?").waitFor();
+    await dialog.getByText("Отмена").click();
+    assert.equal(await rows.count(),2);
+    await rows.last().getByLabel("Удалить чат").click();
+    await dialog.locator(".danger").click();
+    await rows.nth(1).waitFor({state:"detached"});
+    await rows.first().getByLabel("Переименовать чат").click();
+    await dialog.locator("input").fill("Новая тема");
+    await dialog.getByText("Сохранить").click();
+    await page.locator(".topic strong").getByText("Новая тема").waitFor();
+    assert.equal(await composer.inputValue(),"Неотправленный текст");
+    assert.equal(await thought.last().locator("div").isVisible(),true);
+    await page.keyboard.press("Escape");
     await page.locator('nav [title="Настройки"]').click();
     const save=page.locator("#save-preferences");
     assert.equal(await save.isVisible(),false);
@@ -100,6 +165,27 @@ function fixtures(source) {
     await toggle.click();
     await save.waitFor({state:"hidden"});
     await page.locator(".category").filter({hasText:/ИИ$/}).click();
+    const effort=page.locator("#model .track input");
+    await effort.press("ArrowRight");
+    await page.locator(".thinking > summary span").filter({hasText:"Без рассуждений"}).waitFor({state:"attached"});
+    assert.equal(await effort.inputValue(),"1");
+    assert.equal(await effort.getAttribute("aria-valuetext"),"Без рассуждений");
+    assert.equal(await save.isVisible(),false);
+    const profile=page.locator("#model select").first();
+    const model=page.locator("#model select").nth(1);
+    await profile.selectOption("Codex");
+    await page.locator("#model .effort-note").waitFor();
+    await notices.filter({hasText:"GPT-Test"}).waitFor({state:"attached"});
+    assert.equal(await effort.getAttribute("max"),"5");
+    assert.equal(await page.locator('#model b[title="Без рассуждений"]').count(),0);
+    await model.selectOption("gpt-other");
+    await page.locator('#model b[title="Без рассуждений"]').waitFor({state:"attached"});
+    await notices.filter({hasText:"GPT-Other"}).waitFor({state:"attached"});
+    await effort.press("ArrowRight");
+    await page.locator(".thinking > summary span").filter({hasText:"Без рассуждений"}).waitFor({state:"attached"});
+    await profile.selectOption("Local");
+    await page.locator('#model .track input[max="4"]').waitFor();
+    assert.equal(await effort.inputValue(),"1");
     const name=page.locator("#personality input");
     await name.fill("");
     await save.click();
@@ -112,6 +198,19 @@ function fixtures(source) {
     await save.waitFor();
     await page.locator("#personality textarea").fill("Тест");
     await save.waitFor({state:"hidden"});
+    await page.locator('nav [title="Главная"]').click();
+    await page.locator(".thinking > summary").click();
+    await page.locator(".models > summary").click();
+    await page.locator(".choices button").filter({hasText:/^Авто$/}).click();
+    await page.locator(".thinking > summary span").filter({hasText:"Авто"}).waitFor();
+    assert.equal(await effort.inputValue(),"0");
+    await page.locator('.rail [title="История"]').click();
+    await rows.first().getByLabel("Удалить чат").click();
+    await dialog.getByText("Удалить чат «Новая тема»?").waitFor();
+    await dialog.locator(".danger").click();
+    await page.locator(".hello").waitFor();
+    assert.equal(await composer.inputValue(),"");
+    assert.equal(await rows.count(),0);
     await open();
     await tile(5).click();
     const amount=page.locator(".converter input");

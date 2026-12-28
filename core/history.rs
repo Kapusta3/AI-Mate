@@ -4,14 +4,21 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Turn {
-    #[serde(default)]
-    pub tokens: Option<u64>,
+    #[serde(flatten)]
+    pub usage: crate::provider::TokenUsage,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub previews:Vec<(String,String)>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub display:Option<String>,
     pub question: String,
     pub answer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_ms: Option<u64>,
+    // Preserve explanations from older versions when a chat is saved again.
+    #[serde(default, rename = "explanation", skip_serializing_if = "String::is_empty")]
+    pub legacy_explanation: String,
     pub profile: Option<Profile>,
     pub elapsed_ms: u64,
 }
@@ -220,11 +227,55 @@ impl Store {
         }
         Ok(())
     }
+    pub fn rename(&self, id: i64, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("Введите название".into());
+        }
+        let changed = self.0
+            .execute("UPDATE chats SET title=? WHERE id=?", params![title, id])
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("Чат не найден".into());
+        }
+        Ok(())
+    }
     pub fn delete(&self, id: i64) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM chats WHERE id=?", [id])?;
         Ok(())
     }
 }
+#[test]
+fn legacy_explanation_stays_out_of_reasoning() {
+    let turn: Turn = serde_json::from_value(serde_json::json!({
+        "question":"Q", "answer":"A", "profile":null, "elapsed_ms":700,
+        "explanation":"Старое пояснение"
+    })).unwrap();
+    assert!(turn.reasoning.is_empty());
+    let saved = serde_json::to_value(turn).unwrap();
+    assert_eq!(saved["explanation"], "Старое пояснение");
+    assert!(saved.get("reasoning").is_none());
+}
+
+#[test]
+fn token_counts_survive_old_and_new_history() {
+    let mut turn: Turn = serde_json::from_value(serde_json::json!({
+        "question":"Тест", "answer":"Ответ", "profile":null, "elapsed_ms":700, "tokens":345
+    })).unwrap();
+    assert_eq!(turn.usage.total, Some(345));
+    assert_eq!(turn.usage.reasoning, None);
+    turn.usage.reasoning = Some(332);
+    turn.reasoning = "Пояснение".into();
+    turn.reasoning_ms = Some(1500);
+    let saved = serde_json::to_value(&turn).unwrap();
+    assert_eq!(saved["tokens"], 345);
+    assert_eq!(saved["reasoning_tokens"], 332);
+    let restored = serde_json::from_value::<Turn>(saved).unwrap();
+    assert_eq!(restored.usage, turn.usage);
+    assert_eq!(restored.reasoning, turn.reasoning);
+    assert_eq!(restored.reasoning_ms, turn.reasoning_ms);
+}
+
 #[test]
 fn round_trip() {
     let db = Store::init(Connection::open_in_memory().unwrap()).unwrap();
@@ -253,20 +304,23 @@ fn round_trip() {
         turns: vec![Turn {
             question: "Привет 🐈".into(),
             answer: "Ответ".into(),
+            reasoning: "Пояснение".into(),
             profile: Some(p.clone()),
             ..Default::default()
         }],
         ..Default::default()
     };
     db.save(&mut c).unwrap();
-    let mut c = db.load(c.id).unwrap();
+    let c = db.load(c.id).unwrap();
     assert_eq!(c.title, "Привет 🐈");
-    assert_eq!(c.context(&p, None).len(), 1);
+    assert_eq!(c.context(&p, None), vec![("Привет 🐈".into(), "Ответ".into())]);
     assert!(c.context(&Profile::default(), None).is_empty());
-    c.title = "Тест".into();
-    db.save(&mut c).unwrap();
+    db.rename(c.id, "  Тест  ").unwrap();
+    assert!(db.rename(c.id, "  ").is_err());
     assert_eq!(db.list().unwrap()[0].1, "Тест");
+    assert_eq!(db.load(c.id).unwrap().turns[0].answer, "Ответ");
     db.delete(c.id).unwrap();
+    assert!(db.rename(c.id, "Тест").is_err());
     assert!(db.list().unwrap().is_empty());
 }
 
@@ -287,6 +341,7 @@ fn restart_and_separate_dialogs() {
         let store = open();
         store.save(&mut first).unwrap();
         store.save(&mut second).unwrap();
+        store.rename(first.id, "Планы").unwrap();
         store.configure(4, false, true).unwrap();
         store.set_close_mode(CloseMode::KeepAvatar).unwrap();
     }
@@ -294,8 +349,11 @@ fn restart_and_separate_dialogs() {
     assert_eq!(store.preferences(), (4, false, true));
     assert_eq!(store.close_mode(), CloseMode::KeepAvatar);
     assert_eq!(store.load(first.id).unwrap().draft, "Черновик");
+    assert_eq!(store.load(first.id).unwrap().title, "Планы");
     assert!(store.load(second.id).unwrap().draft.is_empty());
     assert_eq!(store.list().unwrap().len(), 2);
+    store.delete(first.id).unwrap();
+    assert_eq!(store.list().unwrap(), vec![(second.id, "Второй".into())]);
     drop(store);
     std::fs::remove_file(file).unwrap();
 }

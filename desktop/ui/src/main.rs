@@ -77,9 +77,11 @@ struct Ui {
     saved_prefs: Sig<Option<Prefs>>,
     saving: Sig<bool>,
     options: Sig<Options>,
+    model_changed: Sig<Option<String>>,
     cfg: Sig<Config>,
     models: Sig<Vec<(String, Vec<String>)>>,
     busy: Sig<bool>,
+    chats: Sig<Vec<(i64, String)>>,
     page: Sig<Page>,
     draft: Sig<String>,
     scene: Sig<SceneInfo>,
@@ -89,6 +91,11 @@ struct Ui {
     pending: Sig<bool>,
 }
 impl Ui {
+    fn set_page(self, mut page: Page) {
+        // History edits should leave the rendered conversation and its scroll position intact.
+        self.chats.set(std::mem::take(&mut page.chats));
+        self.page.set(page);
+    }
     fn run(self, a: Input) {
         spawn_local(async move {
             match work::<bool>(a).await {
@@ -170,6 +177,9 @@ impl Ui {
             } else {
                 match call::<Options>("apply", args).await {
                     Ok(o) => {
+                        if options.with_untracked(|old| old.active.model != o.active.model) {
+                            self.model_changed.set(Some(o.active.model.clone()));
+                        }
                         cfg.set(o.active.clone());
                         options.set(o);
                     }
@@ -222,9 +232,11 @@ fn App() -> impl IntoView {
         saved_prefs: sig(),
         saving: sig(),
         options: sig(),
+        model_changed: sig(),
         cfg: sig(),
         models: sig(),
         busy: sig(),
+        chats: sig(),
         page: sig(),
         draft: sig(),
         scene: sig(),
@@ -262,7 +274,7 @@ fn App() -> impl IntoView {
             }
         }
         match call::<Page>("open_chat", Input::default()).await {
-            Ok(p) => u.page.set(p),
+            Ok(p) => u.set_page(p),
             Err(e) => notify(e),
         }
         busy.set(false);

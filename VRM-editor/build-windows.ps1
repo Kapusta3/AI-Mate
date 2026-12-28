@@ -3,6 +3,7 @@ param(
     [switch]$Development
 )
 $ErrorActionPreference = 'Stop'
+& "$PSScriptRoot\..\tools\version.ps1"
 
 $buildTools = Join-Path $env:LOCALAPPDATA 'ai-mate-build'
 $cargoHome = Join-Path $buildTools 'cargo'

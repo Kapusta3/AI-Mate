@@ -63,17 +63,7 @@ pub fn Connections() -> impl IntoView {
             detect();
         }
     });
-    let steps=move||{
-        let c=cfg.get();
-        let all=models.get();
-        let mut values=vec![String::new()];
-        if let Some((_,levels))=all.iter().find(|m|m.0==c.model){
-            values.extend(levels.clone());
-        }else if c.codex{
-            values.extend(["low","medium","high"].into_iter().filter(|s|all.iter().all(|m|m.1.iter().any(|e|e==s))).map(str::to_owned))
-        }
-        values
-    };
+    let steps=move||cfg.with(|c|models.with(|all|chat::effort_steps(c,all)));
     let position=move||steps().iter().position(|v|*v==cfg.get().effort).unwrap_or_default();
     view! {<fieldset id="model" class="glass" disabled=busy>
         <h3><i>""</i>"Провайдер и модель"</h3>
@@ -119,9 +109,12 @@ pub fn Connections() -> impl IntoView {
         <div hidden=move||steps().len()<2>"Глубина рассуждения · "{move||chat::effort_label(&cfg.get().effort)}
     <div class="track" hidden=move||steps().len()<2 style=move||format!("--index:{}",position() as f32/steps().len().saturating_sub(1).max(1) as f32)>
     <div class="dots">{move||steps().into_iter().map(|v|view!{<b title=chat::effort_label(&v)></b>}).collect_view()}</div>
-    <input type="range" aria-label="Глубина рассуждения" min="0" max=move||steps().len().saturating_sub(1).to_string() step="1" prop:value=move||position().to_string()
+    <input type="range" aria-label="Глубина рассуждения" aria-valuetext=move||chat::effort_label(&cfg.get().effort) min="0" max=move||steps().len().saturating_sub(1).to_string() step="1" prop:value=move||position().to_string()
     on:input=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){cfg.update(|c|c.effort=v.clone())}} on:change=move |_|connect(false)/>
-    </div></div>
+    </div>
+    <small class="effort-note" hidden=move||!cfg.with(|c|c.codex)||steps().iter().any(|s|s=="none")>
+        {move||if cfg.with(|c|c.model.is_empty()){"В режиме автовыбора доступны общие уровни моделей."}else{"Для этой модели Codex не предлагает режим «Без рассуждений»."}}
+    </small></div>
     <details class="advanced"><summary>"Настройки подключения"</summary>
     <label>"Название профиля"<input prop:value=move ||cfg.get().name on:input=move |e|cfg.update(|c|c.name=event_target_value(&e))/></label>
     <div hidden=move||cfg.get().codex>
@@ -162,7 +155,7 @@ pub fn Extra() -> impl IntoView {
         data-provider=move||u.options.with(|o|o.active.name.clone())
         data-history=move||(!u.prefs.get().general.no_context).to_string()></div>
     <details class="card glass"><summary>"История диалогов"</summary>
-    <h3>"Диалоги на устройстве · "{move||page.with(|p|p.chats.len())}</h3>
+    <h3>"Диалоги на устройстве · "{move||u.chats.with(Vec::len)}</h3>
     <h3>"Сообщения в этом чате · "{move||page.with(|p|p.turns.len()*2)}</h3>
     <p>"При включённой истории для ответа используются до 12 последних пар сообщений текущего подключения. Граф памяти общий для всех подключений."</p>
     <button class="pill" on:click=move |_|u.go(0)>"Открыть текущий чат"</button></details></div>

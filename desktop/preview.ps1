@@ -1,6 +1,7 @@
 param([switch]$BuildOnly, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+& "$root\tools\version.ps1"
 . "$root\tools\build-cache.ps1"
 & "$root\tools\prepare-memory.ps1"
 $previous = $env:Path, $env:CARGO_HOME, $env:RUSTUP_HOME

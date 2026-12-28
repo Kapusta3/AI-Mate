@@ -24,6 +24,12 @@ pub struct Options {
     pub active: Config,
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Reasoning {
+    pub text: String,
+    pub ms: Option<u64>,
+    pub summary: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Page {
     #[serde(default)]
     pub memory_notice: Option<String>,
@@ -32,7 +38,10 @@ pub struct Page {
     pub previews:Vec<Vec<(String,String)>>,
     pub turns: Vec<(String, String)>,
     pub draft: String,
-    pub stats: Vec<(u64, Option<u64>)>,
+    #[serde(default)]
+    pub models: Vec<Option<String>>,
+    #[serde(default)]
+    pub reasoning: Vec<Reasoning>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Layout {

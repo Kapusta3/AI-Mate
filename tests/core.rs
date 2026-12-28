@@ -22,6 +22,8 @@ fn desktop_receives_delta_before_http_response_ends() {
         reader.read_exact(&mut bytes).unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        assert_eq!(body["reasoning_effort"], "none");
         write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
         let first = json!({"choices":[{"delta":{"content":"Привет"}}]});
         write!(socket, ": ping\r\n\r\ndata: {first}\r\n\r\n").unwrap();
@@ -29,7 +31,8 @@ fn desktop_receives_delta_before_http_response_ends() {
         // The provider cannot finish until the client has seen the first fragment.
         received.recv_timeout(Duration::from_secs(10)).unwrap();
         let second = json!({"choices":[{"delta":{"content":" мир!"},"finish_reason":"stop"}]});
-        let usage = json!({"choices":[],"usage":{"completion_tokens":4}});
+        let usage = json!({"choices":[],"usage":{"completion_tokens":4,
+            "completion_tokens_details":{"reasoning_tokens":0}}});
         write!(socket, "data: {second}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
@@ -39,7 +42,7 @@ fn desktop_receives_delta_before_http_response_ends() {
         .spawn().unwrap();
     let request = json!({
         "method":"converse", "chat":0, "history":[], "text":"Тест",
-        "target":{"profile":{"url":url,"model":"demo","codex":false,"name":"test"},"key":""}
+        "target":{"profile":{"url":url,"model":"demo","codex":false,"name":"test","effort":"none"},"key":""}
     });
     writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
     let mut replies = BufReader::new(child.stdout.take().unwrap()).lines()
@@ -48,7 +51,7 @@ fn desktop_receives_delta_before_http_response_ends() {
     ack.send(()).unwrap();
     assert_eq!(replies.next().unwrap(), json!({"result":"delta","text":" мир!"}));
     assert_eq!(replies.next().unwrap(), json!({
-        "result":"answer","text":"Тест","answer":"Привет мир!","tokens":4
+        "result":"answer","text":"Тест","answer":"Привет мир!","tokens":4,"reasoning_tokens":0
     }));
     provider.join().unwrap();
     assert!(child.wait().unwrap().success());

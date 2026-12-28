@@ -223,7 +223,12 @@ fn page(db: &Store, c: Chat) -> Result<Page> {
         id: c.id,
         draft: c.draft,
         previews:c.turns.iter().map(|t|t.previews.clone()).collect(),
-        stats: c.turns.iter().map(|t| (t.elapsed_ms, t.tokens)).collect(),
+        models: c.turns.iter().map(|t| t.profile.as_ref().map(|p| p.model.clone())).collect(),
+        reasoning: c.turns.iter().map(|t| Reasoning {
+            text: t.reasoning.clone(),
+            ms: t.reasoning_ms,
+            summary: t.profile.as_ref().is_some_and(|p| p.codex),
+        }).collect(),
         turns: c
             .turns
             .into_iter()
@@ -290,7 +295,7 @@ fn thumbnail(url:&str)->Option<String>{
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out,84).encode_image(&img).ok()?;
     Some(format!("data:image/jpeg;base64,{}",STANDARD.encode(out)))
 }
-fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channel<String>) -> Result<Page> {
+fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channel<protocol::Reply>) -> Result<Page> {
     let mut target = target;
     if input.arg == "fallback" && !target.profile.fallback.is_empty() {
         target.profile.model = target.profile.fallback.clone();
@@ -338,7 +343,7 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
         None
     };
     let start = Instant::now();
-    let (answer, tokens) = exchange::ask(protocol::Request::Converse {
+    let (answer, usage, reasoning) = exchange::ask(protocol::Request::Converse {
         memory: if general.no_context { String::new() } else { memory::context(&original) },
         target: target.clone(),
         chat: id,
@@ -372,9 +377,12 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
         previews,display,
         question: text,
         answer,
+        reasoning: reasoning.text,
+        reasoning_ms: reasoning.ms,
         profile: Some(target.profile.clone()),
         elapsed_ms,
-        tokens,
+        usage,
+        ..Default::default()
     });
     db.save(&mut c).map_err(err)?;
     let analysis_error = auto_memory.and_then(|ticket| {
@@ -394,7 +402,7 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
     Ok(result)
 }
 #[tauri::command]
-async fn send_message(input: Input, deltas: tauri::ipc::Channel<String>, state: tauri::State<'_, Active>) -> Result<Page> {
+async fn send_message(input: Input, deltas: tauri::ipc::Channel<protocol::Reply>, state: tauri::State<'_, Active>) -> Result<Page> {
     let target = state
         .lock()
         .map_err(err)?

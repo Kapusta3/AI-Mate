@@ -167,24 +167,23 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 close: db.close_mode() as u8
             })
         }
-        "rename" | "delete" | "draft" => {
+        "rename" | "delete" => {
             if a.op == "delete" {
                 db.delete(a.id).map_err(err)?;
-                json!(page(&db, Chat::default())?)
             } else {
-                let mut c = if a.id == 0 {
-                    Chat::default()
-                } else {
-                    db.load(a.id)?
-                };
-                if a.op == "rename" {
-                    c.title = text
-                } else {
-                    c.draft = text
-                }
-                db.save(&mut c).map_err(err)?;
-                json!(page(&db, c)?)
+                db.rename(a.id, &text)?;
             }
+            json!(db.list().map_err(err)?)
+        }
+        "draft" => {
+            let mut c = if a.id == 0 {
+                Chat::default()
+            } else {
+                db.load(a.id)?
+            };
+            c.draft = text;
+            db.save(&mut c).map_err(err)?;
+            json!(page(&db, c)?)
         }
         "copy" | "dots" | "gmail" | "outlook" | "storage" | "cleanup" => {
             if matches!(a.op.as_str(), "copy" | "dots") && !text.is_empty() {
