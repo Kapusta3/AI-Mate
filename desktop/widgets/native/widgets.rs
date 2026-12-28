@@ -112,7 +112,7 @@ fn tile(b: Board, i: usize) -> AnyView {
  <div hidden=move||data.with(|d|d.sensors[0])>{move||reading(b,"cpu","%")}<small>" ЦП"</small></div>
  <em>{move||b.stats.with(|s|match s["cpu"].as_u64(){Some(80..)=>"Компьютер занят — запущено что-то тяжёлое.",Some(60..)=>"Есть нагрузка, но пока справляемся.",Some(_)=>"Работаем в спокойном темпе.",None=>"Собираю показатели…"})}</em>
  <div class="meters">{[("ОЗУ","ram","%"),("ГП","gpu","%"),("ТЕМП","temp","°C")].into_iter().enumerate().map(|(j,(name,key,unit))|view!{
- <div hidden=move||data.with(|d|d.sensors[j+1])><b>{name}</b><span hidden=j==2><b style:width=move||b.stats.with(|v|format!("{}%",v[key].as_u64().unwrap_or_default().min(100)))></b></span><b>{move||reading(b,key,unit)}</b></div>
+ <div hidden=move||data.with(|d|d.sensors[j+1])><b>{name}</b>{(j!=2).then(||instruments::meter(b,key))}<b>{move||reading(b,key,unit)}</b></div>
  }).collect_view()}</div>
  <small class="details">{move||b.stats.with(|s|{
  let mut info=vec![];

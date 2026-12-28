@@ -33,7 +33,9 @@ pub struct Reasoning {
 pub struct Page {
     #[serde(default)]
     pub memory_notice: Option<String>,
-    pub chats: Vec<(i64, String)>,
+    pub chats: Vec<(i64, String, i64, usize)>,
+    #[serde(default)]
+    pub tokens: Vec<Option<u64>>,
     pub id: i64,
     pub previews:Vec<Vec<(String,String)>>,
     pub turns: Vec<(String, String)>,
@@ -99,6 +101,7 @@ pub struct Data {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct General {
+    pub voice: Voice,
     pub week: String,
     pub expanded: bool,
     pub minimized: bool,
@@ -112,6 +115,24 @@ pub struct General {
     pub discord: bool,
     pub no_context: bool,
     pub block_files: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Voice {
+    pub enabled: bool,
+    pub engine: String,
+    pub speaker: String,
+    pub speed: u16,
+    pub volume: u8,
+    pub lips: bool,
+}
+impl Voice {
+    pub const SPEAKERS: [&'static str; 10] = ["F1","F2","F3","F4","F5","M1","M2","M3","M4","M5"];
+}
+impl Default for Voice {
+    fn default() -> Self {
+        Self {enabled:false, engine:"supertonic-3".into(), speaker:"F1".into(), speed:100, volume:80, lips:true}
+    }
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

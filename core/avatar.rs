@@ -638,3 +638,38 @@ pub fn bubble(answer: &str) {
         }
     });
 }
+
+/// A single authenticated connection for the duration of a spoken reply.
+pub struct Mouth {
+    stream: BufReader<TcpStream>,
+    token: Value,
+    id: String,
+}
+impl Mouth {
+    pub fn connect(scene: &Scene) -> Option<Self> {
+        let session = session().ok()?;
+        if identity(&session).ok()? != scene.session || !scene.visible || scene.id.is_empty() {
+            return None;
+        }
+        let timeout = Duration::from_millis(120);
+        let stream = TcpStream::connect_timeout(&([127,0,0,1], scene.session.1).into(), timeout).ok()?;
+        stream.set_read_timeout(Some(timeout)).ok()?;
+        stream.set_write_timeout(Some(timeout)).ok()?;
+        stream.set_nodelay(true).ok()?;
+        Some(Self {stream: BufReader::new(stream), token:session["token"].clone(), id: scene.id.clone()})
+    }
+
+    pub fn level(&mut self, value: f32) -> std::io::Result<()> {
+        writeln!(self.stream.get_mut(), "{}", json!({
+            "v":1, "token":self.token, "method":"speech.level",
+            "params":{"id":self.id, "level":value}
+        }))?;
+        let mut line=String::new();
+        self.stream.read_line(&mut line)?;
+        let reply: Value=serde_json::from_str(&line)?;
+        if !reply["error"].is_null() {
+            return Err(std::io::Error::other("Оверлей не поддерживает синхронизацию губ"));
+        }
+        Ok(())
+    }
+}

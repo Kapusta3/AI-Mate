@@ -5,6 +5,7 @@ include!("update.rs");
 mod chrome;
 mod desktop_widgets;
 mod exchange;
+mod tts;
 mod shell;
 mod workspace;
 mod background;
@@ -222,6 +223,7 @@ fn page(db: &Store, c: Chat) -> Result<Page> {
         chats: db.list().map_err(err)?,
         id: c.id,
         draft: c.draft,
+        tokens: c.turns.iter().map(|t| t.usage.total).collect(),
         previews:c.turns.iter().map(|t|t.previews.clone()).collect(),
         models: c.turns.iter().map(|t| t.profile.as_ref().map(|p| p.model.clone())).collect(),
         reasoning: c.turns.iter().map(|t| Reasoning {
@@ -238,6 +240,7 @@ fn page(db: &Store, c: Chat) -> Result<Page> {
 }
 #[tauri::command]
 async fn open_chat(id: i64) -> Result<Page> {
+    tts::stop();
     let db = Store::open()?;
     let c = if id == 0 {
         Chat::default()
@@ -352,7 +355,7 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
         instruction,
         files,
         image: None,
-    }, deltas)?;
+    }, deltas, general.voice)?;
     if id != 0 {
         let latest = db.load(id)?;
         if serde_json::to_value(&latest.turns).map_err(err)?

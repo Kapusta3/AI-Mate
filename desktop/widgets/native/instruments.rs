@@ -7,6 +7,12 @@ const METRICS: [(&str, &str, &str); 4] = [
     ("temp", "Нагрев ГП", "°C"),
 ];
 
+// The pinned Windows widget receives serialized HTML, including the current value.
+pub(super) fn meter(b: Board, key: &'static str) -> impl IntoView {
+    let value = move || b.stats.with(|s| s[key].as_u64().unwrap_or_default().min(100));
+    view! {<progress class="sensor-meter" aria-hidden="true" max="100" value=value></progress>}
+}
+
 pub(super) fn computer(b: Board) -> impl IntoView {
     let selected=sig::<usize>();
     let metric=move||METRICS[selected.get()];
@@ -18,7 +24,7 @@ pub(super) fn computer(b: Board) -> impl IntoView {
             {METRICS.into_iter().enumerate().map(|(i,(key,label,unit))|view!{
                 <button class:active=move||selected.get()==i on:click=move |_|selected.set(i)>
                 <span>{label}</span><b>{move||value(key,unit)}</b>
-                <div><span style:width=move||b.stats.with(|s|format!("{}%",s[key].as_u64().unwrap_or_default().min(100)))></span></div>
+                {meter(b,key)}
                 </button>
             }).collect_view()}
             </div>

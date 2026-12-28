@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 static PROCESS: Mutex<Option<Child>> = Mutex::new(None);
 #[tauri::command]
 pub fn stop() {
+    tts::stop();
     if let Some(c) = PROCESS.lock().unwrap().as_mut() {
         let _ = c.kill();
     }
@@ -50,23 +51,34 @@ fn request(req:Request, mut emit: impl FnMut(Reply))->Result<(String,TokenUsage,
     result
 }
 static BUSY:Mutex<()>=Mutex::new(());
-pub fn ask(req:Request, deltas:tauri::ipc::Channel<Reply>)->Result<(String,TokenUsage,Reasoning)>{
+pub fn ask(req:Request, deltas:tauri::ipc::Channel<Reply>, voice: Voice)->Result<(String,TokenUsage,Reasoning)>{
     let _busy=BUSY.try_lock().map_err(|_|"Уже выполняется запрос")?;
+    let mut speech=tts::Speech::start(voice);
     let mut reasoning = Reasoning::default();
     let mut started = None;
-    let (answer, usage, summary) = request(req, |part| {
+    let result = request(req, |part| {
         match &part {
             Reply::Reasoning { text } => {
                 started.get_or_insert_with(Instant::now);
                 reasoning.text.push_str(text);
             }
-            Reply::Delta { .. } if reasoning.ms.is_none() => {
-                reasoning.ms = started.map(|t| t.elapsed().as_millis() as u64);
+            Reply::Delta { text } => {
+                if reasoning.ms.is_none() {
+                    reasoning.ms = started.map(|t| t.elapsed().as_millis() as u64);
+                }
+                if let Some(speech)=&mut speech {speech.push(text)}
             }
             _ => {}
         }
         let _ = deltas.send(part);
-    })?;
+    });
+    if let Some(speech)=speech {
+        match &result {
+            Ok((answer,_,_)) => speech.finish(answer),
+            Err(_) => speech.cancel(),
+        }
+    }
+    let (answer, usage, summary) = result?;
     if !summary.trim().is_empty() {
         reasoning.text = summary;
     }

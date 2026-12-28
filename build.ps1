@@ -38,6 +38,15 @@ try {
     }
     New-Item -ItemType Directory -Path "$package\assets" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse
+    New-Item -ItemType Directory -Force -Path "$package\voices" | Out-Null
+    if (!$env:GITHUB_REPOSITORY -and (Test-Path -LiteralPath "$PSScriptRoot\voices")) {
+        Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
+            Copy-Item -Destination "$package\voices"
+        $voiceLicense = Join-Path $env:LOCALAPPDATA 'AI Mate\tts\supertonic-3\LICENSE'
+        if (Test-Path -LiteralPath $voiceLicense) {
+            Copy-Item -LiteralPath $voiceLicense -Destination "$package\voices\LICENSE"
+        }
+    }
     # Keep the source tree usable without shipping build caches, credentials or test profiles.
     foreach ($dir in 'core','desktop\src','desktop\ui\src','desktop\icons','desktop\background','desktop\widgets\native','VRM-editor\native') {
         $target = Join-Path $package $dir

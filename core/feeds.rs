@@ -1,24 +1,76 @@
 pub fn json(url: &str) -> Option<serde_json::Value> {
+    let timeout = if url.contains("api.bigdatacloud.net/") {
+        "2"
+    } else {
+        "7"
+    };
+    fetch_json(url, &["--max-time", timeout])
+}
+
+fn fetch_json(url: &str, options: &[&str]) -> Option<serde_json::Value> {
     use std::os::windows::process::CommandExt;
     let res = std::process::Command::new("curl.exe")
         .creation_flags(0x08000000)
-        .args([
-            "-q",
-            "-fsS",
-            "--max-time",
-            if url.contains("api.bigdatacloud.net/") {
-                "2"
-            } else {
-                "7"
-            },
-            "--max-filesize",
-            "524288",
-            url,
-        ])
+        .args(["-q", "-fsS", "--max-filesize", "524288"])
+        .args(options)
+        .arg(url)
         .output()
         .ok()?;
+    if !res.status.success() {
+        return None;
+    }
     serde_json::from_slice(&res.stdout).ok()
 }
+
+pub fn ss14() -> Option<serde_json::Value> {
+    ss14_from(|url| {
+        fetch_json(url, &["--compressed", "--connect-timeout", "4", "--max-time", "9"])
+    })
+}
+
+fn ss14_from(mut fetch: impl FnMut(&str) -> Option<serde_json::Value>) -> Option<serde_json::Value> {
+    // Same pair of public hubs as SS14.Launcher (ConfigConstants.DefaultHubUrls).
+    for url in [
+        "https://hub.spacestation14.com/api/servers",
+        "https://hub.fallback.spacestation14.com/api/servers",
+    ] {
+        let Some(serde_json::Value::Array(mut servers)) = fetch(url) else {
+            continue;
+        };
+        servers.retain(|server| {
+            server["address"].as_str().is_some_and(|s| !s.is_empty())
+                && server["statusData"]["name"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+                && server["statusData"]["players"].is_u64()
+        });
+        if !servers.is_empty() {
+            return Some(serde_json::Value::Array(servers));
+        }
+    }
+    None
+}
+
+#[test]
+fn ss14_retries_only_unusable_hubs() {
+    use serde_json::json;
+    let live = json!([{"address":"ss14://test","statusData":{"name":"Test","players":0}}]);
+    for bad in [None, Some(json!({})), Some(json!([])), Some(json!([null, {}]))] {
+        let result = ss14_from(|url| match url {
+            "https://hub.spacestation14.com/api/servers" => bad.clone(),
+            "https://hub.fallback.spacestation14.com/api/servers" => Some(live.clone()),
+            _ => panic!("unexpected hub"),
+        });
+        assert_eq!(result.as_ref(), Some(&live));
+    }
+    let result = ss14_from(|url| {
+        assert_eq!(url, "https://hub.spacestation14.com/api/servers");
+        Some(live.clone())
+    });
+    assert_eq!(result, Some(live));
+    assert!(ss14_from(|_| None).is_none());
+}
+
 fn system_location() -> Option<(f64, f64)> {
     use windows::{Devices::Geolocation::Geolocator, Foundation::TimeSpan};
     let pos = Geolocator::new()

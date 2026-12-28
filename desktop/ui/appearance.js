@@ -1,5 +1,14 @@
 window.mateGet=key=>localStorage.getItem(key)||"";
 window.mateSet=(key,value)=>localStorage.setItem(key,value);
+// Older WebView2 versions deliver mouse events instead of handling app-region natively.
+document.addEventListener("mousedown",e=>{
+  if(e.button!==0 || e.defaultPrevented) return;
+  const startup=e.target===document.body && !document.querySelector("header");
+  if(!startup && !e.target.matches(".dragbar, .chat.screen, .chat.home .conversation, .drawer, .drawer>.row, .drawer>.list")) return;
+  e.preventDefault();
+  const op=e.detail===2 ? "size" : "drag";
+  window.__TAURI__.core.invoke("chrome",{input:{op}}).catch(window.showNotice);
+},true);
 window.sendChat=async(input,onDelta)=>{
   const {Channel,invoke}=window.__TAURI__.core;
   const deltas=new Channel();
@@ -89,7 +98,7 @@ const mount = new MutationObserver(() => {
     const current=tabs.findIndex(b=>b.classList.contains("active"));
     if(current!==lastCategory&&!settings.hidden&&!reduced()){
       const y=current>lastCategory?26:-26;
-      settings.querySelector(".content").animate([{opacity:0,transform:"translateY("+y+"px)"},{opacity:1,transform:"translateY(0)"}],{duration:320,easing:"cubic-bezier(.2,.7,.25,1)"});
+      settings.querySelector(".content").animate([{transform:"translateY("+y/3+"px)"},{transform:"translateY(0)"}],{duration:150,easing:"ease-out"});
     }
     lastCategory=current;
     scrolling.delete(settings);
@@ -128,7 +137,7 @@ const mount = new MutationObserver(() => {
       return;
     }
     document.querySelectorAll("details[open]").forEach(m=>m.open=false);
-    document.querySelector(".screen:not([hidden]) .catalog.expanded>button,.chat:not([hidden]) .drawer.expanded .row button")?.click();
+    document.querySelector(".screen:not([hidden]) .catalog.expanded>button")?.click();
   });
   const api=(op,name="",data="")=>window.__TAURI__.core.invoke("background",{op,name,data});
   const mode=byId("wall-mode"), fit=byId("wall-fit"), delay=byId("wall-delay"), color=byId("wall-color");

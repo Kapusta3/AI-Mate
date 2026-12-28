@@ -33,7 +33,7 @@ function Download-Asset($tag, $file, $seconds) {
 }
 
 function Preserve-Data {
-    foreach ($path in 'assets','desktop\background','desktop\widgets\custom','VRM-editor\assets','VRM-editor\mods') {
+    foreach ($path in 'assets','voices','desktop\background','desktop\widgets\custom','VRM-editor\assets','VRM-editor\mods') {
         if (Test-Path -LiteralPath "$root\$path") {
             & "$env:SystemRoot\System32\robocopy.exe" "$root\$path" "$next\$path" /E /XJ /R:0 /W:0 /IS /IT > $null
             if ($LASTEXITCODE -ge 8) { throw "Cannot preserve $path" }

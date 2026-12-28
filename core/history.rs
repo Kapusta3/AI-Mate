@@ -190,11 +190,11 @@ impl Store {
             params![scale, collapsed, react],
         )
     }
-    pub fn list(&self) -> rusqlite::Result<Vec<(i64, String)>> {
+    pub fn list(&self) -> rusqlite::Result<Vec<(i64, String, i64, usize)>> {
         let mut stmt = self
             .0
-            .prepare("SELECT id,title FROM chats ORDER BY touched DESC,id DESC")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            .prepare("SELECT id,title,CAST(touched AS INTEGER),2*json_array_length(turns) FROM chats ORDER BY touched DESC,id DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect()
     }
     pub fn load(&self, id: i64) -> Result<Chat, String> {
@@ -317,7 +317,10 @@ fn round_trip() {
     assert!(c.context(&Profile::default(), None).is_empty());
     db.rename(c.id, "  Тест  ").unwrap();
     assert!(db.rename(c.id, "  ").is_err());
-    assert_eq!(db.list().unwrap()[0].1, "Тест");
+    let rows = db.list().unwrap();
+    assert_eq!(rows[0].1, "Тест");
+    assert!(rows[0].2 > 0);
+    assert_eq!(rows[0].3, 2);
     assert_eq!(db.load(c.id).unwrap().turns[0].answer, "Ответ");
     db.delete(c.id).unwrap();
     assert!(db.rename(c.id, "Тест").is_err());
@@ -353,7 +356,9 @@ fn restart_and_separate_dialogs() {
     assert!(store.load(second.id).unwrap().draft.is_empty());
     assert_eq!(store.list().unwrap().len(), 2);
     store.delete(first.id).unwrap();
-    assert_eq!(store.list().unwrap(), vec![(second.id, "Второй".into())]);
+    let rows = store.list().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].0, rows[0].1.as_str()), (second.id, "Второй"));
     drop(store);
     std::fs::remove_file(file).unwrap();
 }

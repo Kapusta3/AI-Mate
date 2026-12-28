@@ -67,6 +67,7 @@ async fn work<T: serde::de::DeserializeOwned>(a: Input) -> Result<T, String> {
     call("workspace", a).await
 }
 type Sig<T> = RwSignal<T>;
+const VOICE_CATEGORY: usize = 7;
 #[derive(Clone, Copy)]
 struct Ui {
     updates: updates::Updates,
@@ -81,12 +82,11 @@ struct Ui {
     cfg: Sig<Config>,
     models: Sig<Vec<(String, Vec<String>)>>,
     busy: Sig<bool>,
-    chats: Sig<Vec<(i64, String)>>,
+    chats: Sig<Vec<(i64, String, i64, usize)>>,
     page: Sig<Page>,
     draft: Sig<String>,
     scene: Sig<SceneInfo>,
     dots: Sig<bool>,
-    history: Sig<bool>,
     wide: Sig<bool>,
     pending: Sig<bool>,
 }
@@ -103,6 +103,30 @@ impl Ui {
                 Ok(_) => {}
             }
         })
+    }
+    fn toggle_voice(self) {
+        if self.saving.get_untracked() || self.saved_prefs.with_untracked(Option::is_none) {
+            return;
+        }
+        self.saving.set(true);
+        spawn_local(async move {
+            match work::<Option<bool>>(op("voice_toggle")).await {
+                Ok(Some(enabled)) => {
+                    // Keep unrelated edits in the settings form unsaved.
+                    self.saved_prefs.update(|saved| {
+                        if let Some(p) = saved { p.general.voice.enabled = enabled; }
+                    });
+                    self.prefs.update(|p| p.general.voice.enabled = enabled);
+                }
+                Ok(None) => {
+                    self.category.set(VOICE_CATEGORY);
+                    self.go(4);
+                    notify("Сначала скачайте Supertonic 3".into());
+                }
+                Err(e) => notify(e),
+            }
+            self.saving.set(false);
+        });
     }
     fn save(self) {
         let submitted = self.prefs.get_untracked();
@@ -147,8 +171,6 @@ impl Ui {
             self.chrome(if dots { "dots" } else { "leave" });
             self.dots.set(dots);
         }
-        if !self.wide.get_untracked() { self.history.set(false); }
-
         self.tab.set(if dots { 0 } else { i });
     }
     fn connect(self, check: bool) {
@@ -213,12 +235,10 @@ const TABS: [(&str, &str); 8] = [
 #[component]
 fn App() -> impl IntoView {
     let wide = sig::<bool>();
-    let history = sig::<bool>();
     let resize = move || {
         let expanded = window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or_default() >= 1280.;
         if expanded != wide.get_untracked() {
             wide.set(expanded);
-            history.set(expanded);
         }
     };
     resize();
@@ -241,7 +261,7 @@ fn App() -> impl IntoView {
         draft: sig(),
         scene: sig(),
         dots: sig(),
-        history, wide,
+        wide,
         pending: sig(),
     };
     provide_context(u);
@@ -285,10 +305,11 @@ fn App() -> impl IntoView {
     });
     let more = sig::<bool>();
     let dots = u.dots;
+    let speaking = move || prefs.with(|p| p.general.voice.enabled);
     view! {
        <div class="wall"></div><img id="wall-photo" hidden alt=""/>
        <header>
-    <div class="dragbar" on:mousedown=move |e|{if e.button()==0{if e.detail()==2{u.chrome("size")}else{u.chrome("drag")}}}></div>
+    <div class="dragbar"></div>
 
     <div class="window-buttons">
     <button title="Свернуть" on:click=move |_|u.chrome("min")><i>""</i></button>
@@ -314,6 +335,10 @@ fn App() -> impl IntoView {
        <footer><span>"AI Mate"</span><div class="glass">
        <button title="Настройки модели" class:lit=move||options.with(|o|!o.active.name.is_empty()) on:click=move |_|u.ai_settings()><i>""</i>"ИИ"</button>
        <button title="Включить или отключить компаньона" class:lit=move||scene.with(|s|s.visible) on:click=move |_|u.toggle_actor.update(|n|*n+=1)><i>""</i>"Персонаж"</button>
+       <button class:lit=speaking aria-pressed=move||speaking().to_string()
+           title=move||if speaking(){"Выключить озвучку ответов"}else{"Включить озвучку ответов"}
+           disabled=move||u.saving.get()||u.saved_prefs.with(Option::is_none)
+           on:click=move |_|u.toggle_voice()><i>""</i>"TTS"</button>
        </div><button title="Обновления" on:click=move |_|{u.category.set(5);u.go(4)}>{move||u.updates.footer()}</button></footer>
        }
 }

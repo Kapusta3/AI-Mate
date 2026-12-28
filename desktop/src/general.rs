@@ -12,6 +12,9 @@ pub fn read(db: &Store) -> General {
         })
 }
 pub fn startup(g: &General) {
+    if g.voice.enabled {
+        tts::configure(&g.voice);
+    }
     if g.discrete {
         let flags = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
         std::env::set_var(
@@ -29,6 +32,9 @@ pub fn save(db: &Store, g: &General) -> Result<()> {
         .map_err(err)?;
     if old.discord != g.discord {
         connect(g.discord)
+    }
+    if old.voice != g.voice {
+        tts::configure(&g.voice);
     }
     Ok(())
 }

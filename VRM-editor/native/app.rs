@@ -376,6 +376,15 @@ impl App {
                     json!({"cursor":self.seq,"revision":self.project.revision,"events":self.events.iter().filter(|v|v["seq"].as_u64().unwrap_or(0)>after).collect::<Vec<_>>()}),
                 )
             }
+            "speech.level" => {
+                let model = self.project.scene.get(id)?;
+                ensure!(model.kind == "model", "Требуется модель");
+                let level = p["level"].as_f64().context("level")?;
+                ensure!((0.0..=1.).contains(&level), "level 0..1");
+                self.runtime.overrides.entry(id.to_owned()).or_default().speech =
+                    (level > 0.).then(|| (Instant::now(), level as f32));
+                Ok(Value::Null)
+            }
             "animation.play" | "effect.tint" | "bone.rotate" | "expression.set" | "model.reset"
             | "animation.get" => {
                 let model = self.project.scene.get(id)?;

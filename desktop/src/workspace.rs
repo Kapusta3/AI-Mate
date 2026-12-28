@@ -4,6 +4,10 @@ use base64::Engine;
 use serde_json::{json, Value};
 use tauri::Manager;
 static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
+pub fn mouth() -> Option<avatar::Mouth> {
+    let scene = SCENE.lock().ok()?.clone()?;
+    avatar::Mouth::connect(&scene)
+}
 pub fn smile_after_reply() {
     let active = SCENE.lock().ok().and_then(|scene| scene.clone());
     if let Some(actor) = active.filter(|s| s.visible && !s.id.is_empty()) {
@@ -56,6 +60,7 @@ pub fn scene(cmd: Command, id: &str) -> Result<Scene> {
         }
     }
     if remember_visibility {
+        tts::stop();
         if let Err(e) =
             Store::open().and_then(|db| db.set_disabled(result.all_hidden()).map_err(err))
         {
@@ -129,6 +134,30 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
     let db = Store::open()?;
     let text = a.text;
     Ok(match a.op.as_str() {
+        "voice_install" => json!(tts::install()?),
+        "voice_list" => json!(tts::custom_files().map_err(err)?),
+        "voice_import" => json!(tts::import_voice().map_err(err)?),
+        "voice_folder" => {
+            std::process::Command::new("explorer.exe").arg(tts::voice_dir().map_err(err)?).spawn().map_err(err)?;
+            json!(true)
+        }
+        "voice_toggle" => {
+            let mut settings = general::read(&db);
+            if !settings.voice.enabled && !tts::installed() {
+                return Ok(Value::Null);
+            }
+            settings.voice.enabled = !settings.voice.enabled;
+            general::save(&db, &settings)?;
+            json!(settings.voice.enabled)
+        }
+        "voice_preview" | "voice_read" => {
+            let mut voice = a.prefs.ok_or("Нет настроек голоса")?.general.voice;
+            voice.enabled = true;
+            if let Some(speech) = tts::Speech::start(voice) {
+                speech.finish(if a.op == "voice_read" { &text } else { "Привет! Теперь я могу говорить. Как прошёл твой день?" });
+            }
+            json!(true)
+        }
         "index_files" | "search_files" => json!(general::search(
             &a.prefs.ok_or("Нет настроек")?.general,
             &text,
@@ -228,8 +257,7 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             desktop_widgets::save_card(&a.arg, &text)?;
             json!(true)
         }
-        "ss14" => feeds::json("https://hub.spacestation14.com/api/servers")
-            .filter(Value::is_array).ok_or("Хаб SS14 недоступен")?,
+        "ss14" => feeds::ss14().ok_or("Основной и резервный хабы SS14 недоступны")?,
         "weather" => feeds::weather(&text, a.id).ok_or(if text.is_empty() {
             "Нет прогноза. Проверьте геолокацию Windows или укажите город."
         } else {
@@ -328,6 +356,13 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
 }
 #[tauri::command]
 pub async fn workspace(input: Input, app: tauri::AppHandle) -> Result<Value> {
+    if input.op == "voice_stop" {
+        tts::stop();
+        return Ok(json!(true));
+    }
+    if input.op == "voice_installed" {
+        return Ok(json!(tts::installed()));
+    }
     if input.op == "system" {
         return tauri::async_runtime::spawn_blocking(crate::sensors::sample)
             .await

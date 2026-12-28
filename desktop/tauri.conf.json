@@ -1,6 +1,6 @@
 {
   "productName": "AI Mate",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "identifier": "com.aimate.preview",
   "build": { "frontendDist": "ui/dist" },
   "app": {

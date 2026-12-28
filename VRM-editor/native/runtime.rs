@@ -138,12 +138,19 @@ impl Actor {
 #[derive(Default)]
 pub struct Override {
     pub expressions: HashMap<String, f32>,
+    pub speech: Option<(Instant, f32)>,
     pub clip: Option<(String, bool)>,
     pub source: Option<String>,
     pub fade: f32,
     pub blend_out: f32,
     pub tint: Option<[f32; 4]>,
     pub bones: HashMap<String, [f32; 3]>,
+}
+impl Override {
+    // Let go of the mouth even if the player exits without sending a final zero.
+    fn mouth(&self) -> Option<f32> {
+        self.speech.filter(|(at,_)| at.elapsed() < Duration::from_millis(220)).map(|(_,v)|v)
+    }
 }
 #[derive(Default)]
 struct Startup {
@@ -168,7 +175,7 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn busy(&self) -> bool {
-        self.overrides.values().any(|state| state.clip.is_some())
+        self.overrides.values().any(|state| state.clip.is_some() || state.mouth().is_some())
             || self.actors.values().any(|actor| actor.mixer.transitioning())
     }
 
@@ -713,6 +720,14 @@ impl Runtime {
                     &mut expressions,
                     weight,
                 );
+            }
+            if let Some(level) = ext.and_then(Override::mouth) {
+                if let Some(name) = ["aa", "a", "A", "Fcl_MTH_A", "mouthOpen"]
+                    .into_iter().find(|name| a.expressions.contains_key(*name))
+                {
+                    let weight = expressions.entry(name.into()).or_default();
+                    *weight = weight.max(level);
+                }
             }
             // Window translation never appears in local bone matrices.
             let center = view.projection * model.w_axis;

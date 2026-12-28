@@ -175,22 +175,22 @@ pub fn Settings() -> impl IntoView {
         u.saved_prefs.with(|saved| saved.as_ref().is_some_and(|s| p.with(|current| current != s)))
     });
     let search = sig::<String>();
-    let names=["Общее","Внешний вид","ИИ","Персонаж","Оверлей и виджеты","О приложении","Конфиденциальность"];
-    let groups:[&[(&str,&str)];7]=[
+    let names=["Общее","Внешний вид","ИИ","Персонаж","Оверлей и виджеты","О приложении","Конфиденциальность","Голос и озвучка"];
+    let groups:[&[(&str,&str)];8]=[
         &[("language","Язык и интерфейс"),("startup","Запуск и система"),("browser","Браузер и приложения"),("discord","Discord")],
         &[("personal","Фон"),("font","Размер текста")],
         &[("model","Провайдер и модель"),("personality","Личность"),("abilities","Возможности"),("memory","Агенты и память")],
         &[("characters","Персонажи"),("animation","Анимации"),("look","Облик"),("behavior","Поведение"),("onscreen","На экране"),("extra","Дополнительно")],
-        &[],&[],&[]
+        &[],&[],&[],&[("voice","Синтез речи (TTS)")]
     ];
-    let keywords=["Автозапуск Windows закрытие трей","фото градиент масштаб","профили провайдеры подключения инструкция","VRM компаньон редактор","рабочий стол","Версия выход обновления автообновление","приватность история"];
+    let keywords=["Автозапуск Windows закрытие трей","фото градиент масштаб","профили провайдеры подключения инструкция","VRM компаньон редактор","рабочий стол","Версия выход обновления автообновление","приватность история","ТТС Supertonic громкость скорость синхронизация губ"];
     view! {
     <section class="settings" hidden=move||tab.get()!=4>
     <aside class="glass"><input placeholder="Поиск настроек…" on:input=move|e|search.set(event_target_value(&e))/>
-    {[0usize,1,4,2,3,6,5].into_iter().map(|i|{
+    {[0usize,1,4,2,3,VOICE_CATEGORY,6,5].into_iter().map(|i|{
         let name=names[i];let group=groups[i];
         view!{<div hidden=move||{let q=search.get().to_lowercase();!format!("{} {}",name,keywords[i]).to_lowercase().contains(&q)&&!group.iter().any(|g|g.1.to_lowercase().contains(&q))}>
-        <button class="category" class:active=move||cat.get()==i on:click=move |_|cat.set(i)><i>{["","","","","","",""][i]}</i>{name}</button>
+        <button class="category" class:active=move||cat.get()==i on:click=move |_|cat.set(i)><i>{["","","","","","","",""][i]}</i>{name}</button>
         <div class="subnav" hidden=move||cat.get()!=i||group.is_empty()>{group.iter().map(|&(id,title)|view!{<button data-jump=id>{title}</button>}).collect_view()}</div></div>}
     }).collect_view()}</aside>
     <div class="content"><h2>{move||names[cat.get()]}</h2>
@@ -218,6 +218,7 @@ pub fn Settings() -> impl IntoView {
     <label class="row">"Использовать историю для ответов"<input type="checkbox" prop:checked=move||!p.get().general.no_context on:change=move|e|p.update(|v|v.general.no_context=!event_target_checked(&e))/></label>
     <button class="pill" on:click=move |_|u.go(5)>"Память на устройстве"</button></div></div>
     <div hidden=move||cat.get()!=3><Characters/></div>
+    <div hidden=move||cat.get()!=VOICE_CATEGORY><VoiceSettings/></div>
     <div class="card glass" hidden=move||cat.get()!=4><h3>"Виджеты рабочего стола"</h3><button class="pill" on:click=move |_|u.go(1)>"Открыть рабочий стол"</button>
     <button class="pill" on:click=move |_|cat.set(3)>"Настроить компаньона"</button></div>
     <div class="card glass" hidden=move||cat.get()!=6><h3>"Данные на устройстве"</h3><p>"История хранится на этом ПК. Для прогноза по геолокации округлённые координаты передаются Open-Meteo и BigDataCloud. В виджете погоды можно указать город вручную."</p><button class="pill" on:click=move |_|u.go(5)>"Открыть память"</button></div>
@@ -331,5 +332,95 @@ pub fn Characters() -> impl IntoView {
     <div class="glass card" id="extra"><h3>"Дополнительно"</h3><label>"При закрытии окна"
     <select prop:value=move||prefs.get().close.to_string() on:change=move|e|prefs.update(|v|v.close=event_target_value(&e).parse().unwrap_or_default())>
     <option value="0">"Сворачивать в трей"</option><option value="1">"Завершать работу"</option><option value="2">"Оставлять только персонажа"</option></select></label></div>
+    }
+}
+
+#[component]
+fn VoiceSettings() -> impl IntoView {
+    let u = ui();
+    let prefs = u.prefs;
+    let ready = sig::<bool>();
+    let downloading = sig::<bool>();
+    let voice = move || prefs.with(|p| p.general.voice.clone());
+    let custom = sig::<Vec<String>>();
+    let refresh = move || spawn_local(async move {
+        if let Ok(files) = work::<Vec<String>>(op("voice_list")).await {
+            if custom.with_untracked(|old| *old != files) { custom.set(files); }
+        }
+    });
+    Effect::new(move |_| if u.tab.get()==4 && u.category.get()==VOICE_CATEGORY {refresh()});
+    set_interval(move || {
+        if u.tab.get_untracked()==4 && u.category.get_untracked()==VOICE_CATEGORY {refresh()}
+    }, Duration::from_secs(3));
+    let import = move |_| spawn_local(async move {
+        match work::<Option<String>>(op("voice_import")).await {
+            Ok(Some(file)) => {
+                refresh();
+                prefs.update(|p|p.general.voice.speaker=format!("custom:{file}"));
+                notify("Голос добавлен. Нажмите «Сохранить», чтобы использовать его в чате.".into());
+            }
+            Ok(None) => {}
+            Err(e) => notify(e),
+        }
+    });
+    spawn_local(async move {
+        match work::<bool>(op("voice_installed")).await {
+            Ok(value) => ready.set(value),
+            Err(error) => notify(error),
+        }
+    });
+    let download = move |_| {
+        downloading.set(true);
+        spawn_local(async move {
+            match work::<bool>(op("voice_install")).await {
+                Ok(value) => { ready.set(value); notify("Голоса Supertonic 3 готовы".into()) }
+                Err(error) => notify(error),
+            }
+            downloading.set(false);
+        })
+    };
+    view! {
+        <div class="glass card" id="voice">
+        <h3>"Синтез речи (TTS)"</h3>
+        <p>"Supertonic 3 · ONNX · "{move||if ready.get(){"Установлено"}else{"Нужна загрузка"}}</p>
+        <div hidden=ready>
+            <p>"Модель и десять голосов займут около 430 МБ. После загрузки озвучка работает на этом компьютере без интернета."</p>
+            <button class="pill" disabled=downloading on:click=download>{move||if downloading.get(){"Загрузка и проверка…"}else{"Скачать Supertonic 3"}}</button>
+        </div>
+        <label class="row">"Озвучивать ответы по мере появления"
+        <input type="checkbox" disabled=move||u.saving.get()||u.saved_prefs.with(Option::is_none)||(!ready.get()&&!voice().enabled)
+            prop:checked=move||voice().enabled on:click=move|e|{e.prevent_default();u.toggle_voice()}/></label>
+        <div hidden=move||!ready.get()>
+            <label class="row">"Голос"
+                <select prop:value=move||{custom.track();voice().speaker} on:change=move|e|prefs.update(|p|p.general.voice.speaker=event_target_value(&e))>
+                {Voice::SPEAKERS.into_iter().map(|name|view!{<option value=name>{name}</option>}).collect_view()}
+                {move||custom.get().into_iter().map(|file|{
+                    let id=format!("custom:{file}");
+                    let label=file.rsplit_once('.').map_or(file.as_str(), |(name,_)|name).to_owned();
+                    view!{<option value=id.clone() prop:selected=move||voice().speaker==id>{label}</option>}
+                }).collect_view()}
+                </select>
+            </label>
+            <div class="row"><button class="pill" on:click=import>"Импортировать голос"</button>
+                <button class="pill" on:click=move |_|u.run(op("voice_folder"))>"Открыть папку"</button></div>
+            <label class="row">"Скорость"
+                <span><input type="range" min="70" max="140" step="5" prop:value=move||voice().speed.to_string()
+                on:input=move|e|prefs.update(|p|p.general.voice.speed=event_target_value(&e).parse().unwrap_or(100))/>
+                <output>{move||format!("{} %",voice().speed)}</output></span>
+            </label>
+            <label class="row">"Громкость"
+                <span><input type="range" min="0" max="100" prop:value=move||voice().volume.to_string()
+                on:input=move|e|prefs.update(|p|p.general.voice.volume=event_target_value(&e).parse().unwrap_or(80))/>
+                <output>{move||format!("{} %",voice().volume)}</output></span>
+            </label>
+            <label class="row">"Синхронизировать губы с речью"
+                <input type="checkbox" prop:checked=move||voice().lips on:change=move|e|prefs.update(|p|p.general.voice.lips=event_target_checked(&e))/>
+            </label>
+            <div class="row">
+                <button class="pill" on:click=move |_|u.run(Input{prefs:Some(prefs.get_untracked()),..op("voice_preview")})>"Прослушать"</button>
+                <button class="pill" on:click=move |_|u.run(op("voice_stop"))>"Остановить"</button>
+            </div>
+        </div>
+        </div>
     }
 }

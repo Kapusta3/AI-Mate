@@ -6,11 +6,15 @@ const { chromium } = require("playwright-core");
 function fixtures(source) {
   const rates={USD:"1", RUB:"82", EUR:"0.92", BTC:"0.00002"};
   const empty={chats:[],id:0,previews:[],turns:[],draft:""};
-  let chats=[[7,"Старый чат"],[8,"Черновик"]];
+  let chats=[[7,"Старый чат",Date.now()-540000,6],[8,"Черновик",Date.now(),0]];
   let prefs={name:"Альма",instruction:"Тест",general:{}};
   let active={name:"Local",url:"http://127.0.0.1:1234/v1",model:"google/gemma-4-e4b",effort:"",codex:false,remember:false};
   const profiles=[active,{...active,name:"Codex",url:"",codex:true,model:"gpt-test"}];
   window.__TAURI__={core:{Channel:class {},invoke:async(cmd,{input,deltas}={})=>{
+    if(cmd==="chrome"){
+      if(["drag","size"].includes(input.op)) (window.windowActions??=[]).push(input.op);
+      return;
+    }
     if(cmd==="updates")return ["0.1.1",false,"IDLE"];
     if(cmd==="models")return input.config.codex
       ? [["gpt-test",["low","medium","high","xhigh","max"]],["gpt-other",["none","low","medium"]]]
@@ -36,8 +40,11 @@ function fixtures(source) {
     }
     if(cmd==="background")return [];
     switch(input?.op){
+      case "voice_installed":return true;
+      case "voice_list":return ["sleepy_mita.json","Луна.2.JSON"];
+      case "system":return window.sample||{cpu:17,ram:82,gpu:21,temp:64};
       case "rename":
-        return chats=chats.map(([id,name])=>[id,id===input.id?input.text:name]);
+        return chats=chats.map(([id,name,...meta])=>[id,id===input.id?input.text:name,...meta]);
       case "delete":
         return chats=chats.filter(([id])=>id!==input.id);
       case "prefs":
@@ -84,11 +91,12 @@ function fixtures(source) {
 (async()=>{
   const browser=await chromium.launch({channel:"msedge",headless:true});
   try {
-    const page=await browser.newPage({viewport:{width:1152,height:752}});
+    const context=await browser.newContext({viewport:{width:1152,height:752}});
+    const page=await context.newPage();
     const errors=[];
     page.on("pageerror",error=>{console.error(error.message);errors.push(error.message)});
     page.setDefaultTimeout(15000);
-    await page.route("http://localhost/**",route=>{
+    await context.route("http://localhost/**",route=>{
       const file="desktop/ui/dist/"+(new URL(route.request().url()).pathname.slice(1)||"index.html");
       return fs.existsSync(file)?route.fulfill({path:file}):route.abort();
     });
@@ -101,7 +109,41 @@ function fixtures(source) {
       await page.locator(".pin-tabs button").last().click();
       await page.locator(".pin-list:visible button:visible").filter({hasText:name}).click();
     };
-    await page.goto("http://localhost/");
+    let resume;
+    const loading=new Promise(resolve=>resume=resolve);
+    await page.route("**/*.wasm",async route=>{await loading;await route.fallback()});
+    await page.goto("http://localhost/",{waitUntil:"commit"});
+    await page.waitForFunction(()=>window.showNotice!==undefined);
+    // Edge tests the region map and the JS fallback. WebView2 handles native moves.
+    const region=selector=>page.locator(selector).first().evaluate(el=>getComputedStyle(el).getPropertyValue("app-region"));
+    assert.equal(await region("body"),"drag");
+    await page.mouse.click(100,50);
+    assert.deepEqual(await page.evaluate(()=>window.windowActions),["drag"]);
+    resume();
+    await page.locator(".dragbar").waitFor();
+    assert.equal(await region(".dragbar"),"drag");
+    assert.equal(await region("header nav"),"no-drag");
+    assert.equal(await region(".chat .composer"),"no-drag");
+    await page.mouse.dblclick(100,50);
+    await page.locator('.rail [title="История"]').click();
+    assert.equal(await region(".drawer .list"),"no-drag");
+    assert.equal(await region(".drawer button"),"no-drag");
+    await page.locator(".compose-line textarea").click();
+    assert.deepEqual(await page.evaluate(()=>window.windowActions),["drag","drag","size"]);
+    for (const width of [1152,1366,660]) {
+      await page.setViewportSize({width,height:752});
+      await page.locator(".compose-line textarea").click();
+      assert.ok(await page.locator(".drawer").isVisible());
+      const box=await page.locator(".drawer").boundingBox();
+      const input=await page.locator(".composer").boundingBox();
+      assert.ok(box.x+box.width<=input.x && input.x+input.width<=width);
+    }
+    await page.setViewportSize({width:1152,height:752});
+    await page.reload();
+    await page.locator(".drawer.expanded").waitFor();
+    await page.locator('.drawer [title="Скрыть историю"]').click();
+    await page.reload();
+    await page.locator('.rail [title="История"]').waitFor();
     await page.locator(".compose-line textarea").fill("Тест");
     await page.locator(".send").click();
     const live=page.locator(".live");
@@ -128,28 +170,50 @@ function fixtures(source) {
     assert.equal(await thought.first().locator("div").innerText(),"Краткий план");
     assert.equal(await page.locator(".answer").last().innerText(),"Первая часть");
     assert.equal(await page.getByText("Пояснить ответ",{exact:true}).count(),0);
-    assert.equal(await page.locator(".answer-actions").first().locator("button:visible").count(),1);
+    assert.equal(await page.locator(".answer-actions").first().locator("button:visible").count(),2);
     const composer=page.locator(".compose-line textarea");
     const rows=page.locator(".drawer .chat-row");
     const dialog=page.locator("dialog.mate-dialog[open]");
     await composer.fill("Неотправленный текст");
     await page.locator('.rail [title="История"]').click();
-    await rows.last().getByLabel("Переименовать чат").click();
-    assert.equal(await dialog.locator("input").inputValue(),"Черновик");
+    await rows.first().waitFor();
+    assert.equal(await rows.getByLabel("Переименовать чат").count(),0);
+    assert.match(await rows.first().locator("small span").innerText(),/6$/);
+    await page.getByLabel("Поиск чатов",{exact:true}).fill("  ЧЕРН  ");
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().locator("strong").innerText(),"Черновик");
+    await page.getByLabel("Поиск чатов",{exact:true}).fill("");
+    assert.match(await rows.first().locator("small").innerText(),/мин. назад/);
+    const drawerBox=await page.locator(".drawer").boundingBox();
+    assert.ok(drawerBox.x+drawerBox.width <= (await composer.boundingBox()).x);
+    await page.setViewportSize({width:660,height:460});
+    const footer=await page.locator("footer").boundingBox();
+    for (const selector of [".drawer",".composer"]) {
+      const box=await page.locator(selector).boundingBox();
+      assert.ok(box.y+box.height<=footer.y);
+    }
+    await page.setViewportSize({width:1152,height:752});
+    await page.locator(".topic button").click();
+    assert.equal(await dialog.locator("input").inputValue(),"Старый чат");
     await dialog.locator("input").fill("   ");
     await dialog.getByText("Сохранить").click();
     await dialog.getByText("Введите название").waitFor();
     await dialog.locator("input").fill("  Планы  ");
     await dialog.locator("input").press("Enter");
-    await rows.last().getByText("Планы",{exact:true}).waitFor();
+    await page.locator(".topic strong").getByText("Планы",{exact:true}).waitFor();
+    assert.ok(await page.locator(".drawer.expanded").isVisible());
+    await rows.last().hover();
+    const remove=rows.last().getByLabel("Удалить чат");
+    const buttonBox=await remove.boundingBox(), iconBox=await remove.locator("i").boundingBox();
+    assert.ok(Math.abs(buttonBox.x+buttonBox.width/2-iconBox.x-iconBox.width/2)<1);
     await rows.last().getByLabel("Удалить чат").click();
-    await dialog.getByText("Удалить чат «Планы»?").waitFor();
+    await dialog.getByText("Удалить чат «Черновик»?").waitFor();
     await dialog.getByText("Отмена").click();
     assert.equal(await rows.count(),2);
     await rows.last().getByLabel("Удалить чат").click();
     await dialog.locator(".danger").click();
     await rows.nth(1).waitFor({state:"detached"});
-    await rows.first().getByLabel("Переименовать чат").click();
+    await page.locator(".topic button").click();
     await dialog.locator("input").fill("Новая тема");
     await dialog.getByText("Сохранить").click();
     await page.locator(".topic strong").getByText("Новая тема").waitFor();
@@ -157,6 +221,11 @@ function fixtures(source) {
     assert.equal(await thought.last().locator("div").isVisible(),true);
     await page.keyboard.press("Escape");
     await page.locator('nav [title="Настройки"]').click();
+    await page.locator(".category").filter({hasText:"Голос и озвучка"}).click();
+    const voices=page.locator("#voice select");
+    await voices.locator('option[value="custom:sleepy_mita.json"]').waitFor({state:"attached"});
+    assert.deepEqual(await voices.locator('option[value^="custom:"]').allTextContents(),["sleepy_mita","Луна.2"]);
+    await page.locator(".category").filter({hasText:"Общее"}).click();
     const save=page.locator("#save-preferences");
     assert.equal(await save.isVisible(),false);
     const toggle=page.locator("#language input");
@@ -204,7 +273,8 @@ function fixtures(source) {
     await page.locator(".choices button").filter({hasText:/^Авто$/}).click();
     await page.locator(".thinking > summary span").filter({hasText:"Авто"}).waitFor();
     assert.equal(await effort.inputValue(),"0");
-    await page.locator('.rail [title="История"]').click();
+    assert.ok(await page.locator(".drawer.expanded").isVisible());
+    await rows.first().hover();
     await rows.first().getByLabel("Удалить чат").click();
     await dialog.getByText("Удалить чат «Новая тема»?").waitFor();
     await dialog.locator(".danger").click();
@@ -212,6 +282,28 @@ function fixtures(source) {
     assert.equal(await composer.inputValue(),"");
     assert.equal(await rows.count(),0);
     await open();
+    const levels=scope=>scope.locator(".sensor-meter").evaluateAll(bars=>bars.map(bar=>bar.position));
+    await tile(6).getByText("82%").waitFor();
+    assert.deepEqual(await levels(tile(6)),[0.82,0.21]);
+    await tile(6).click();
+    assert.deepEqual(await levels(page.locator(".pc-nav")),[0.17,0.82,0.21,0.64]);
+    await close();
+    // Pinned windows receive the tile's HTML over BroadcastChannel.
+    await page.locator('[data-pin="6"]').evaluate(button=>button.click());
+    const pinned=await context.newPage();
+    await pinned.setViewportSize({width:296,height:196});
+    await pinned.addInitScript(()=>window.widgetIndex=6);
+    await pinned.goto("http://localhost/widget.html");
+    await pinned.getByText("82%").waitFor();
+    await pinned.waitForFunction(()=>getComputedStyle(document.body).display==="block" &&
+      document.querySelector(".meters").getBoundingClientRect().height>0 && document.styleSheets.length>1);
+    assert.ok(await pinned.locator(".computer").evaluate(el=>el.scrollHeight<=el.clientHeight));
+    assert.deepEqual(await levels(pinned),[0.82,0.21]);
+    await page.evaluate(()=>window.sample={cpu:10,ram:100,gpu:0});
+    await pinned.getByText("100%").waitFor();
+    assert.deepEqual(await levels(pinned),[1,0]);
+    await pinned.close();
+    await page.locator('[data-pin="6"]').evaluate(button=>button.click());
     await tile(5).click();
     const amount=page.locator(".converter input");
     await page.locator(".currencies input").nth(1).fill("rub");

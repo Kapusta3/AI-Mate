@@ -1,6 +1,6 @@
 [package]
 name = "mate-desktop"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 
 [lib]
@@ -19,6 +19,13 @@ path = "../tests/lifecycle.rs"
 tauri-build = "2"
 
 [dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+rodio = { version = "0.21", default-features = false, features = ["playback"] }
+rand_distr = "0.5"
+unicode-normalization = "0.1"
+sha2 = "0.10"
+regex = "1"
+anyhow = "1"
 rust-stemmers = '1'
 flate2 = '1'
 crc32fast = "1"

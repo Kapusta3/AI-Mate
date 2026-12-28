@@ -75,6 +75,15 @@ fn attach(u: Ui, files: Sig<Files>, list: web_sys::FileList) {
         }
     })
 }
+fn activity(ms: i64) -> String {
+    match ms.max(0) / 60_000 {
+        0 => "только что".into(),
+        m @ 1..=59 => format!("{m} мин. назад"),
+        m @ 60..=1439 => format!("{} ч. назад", m / 60),
+        m => format!("{} дн. назад", m / 1440),
+    }
+}
+
 #[component]
 pub fn Chat() -> impl IntoView {
     let u = ui();
@@ -84,13 +93,19 @@ pub fn Chat() -> impl IntoView {
         page,
         draft,
         prefs,
-        history,
         busy,
         pending,
         options,
         ..
     } = u;
+    let history = RwSignal::new(match local("chatHistoryOpen").as_str() {
+        "1" => true,
+        "0" => false,
+        _ => u.wide.get_untracked(),
+    });
     let query = sig::<String>();
+    let now = RwSignal::new(js_sys::Date::now() as i64);
+    set_interval(move || now.set(js_sys::Date::now() as i64), Duration::from_secs(30));
     let cut = sig::<Option<usize>>();
     let partial = sig::<String>();
     let thoughts = sig::<String>();
@@ -124,14 +139,9 @@ pub fn Chat() -> impl IntoView {
         files.set(vec![]);
         cut.set(None);
         u.set_page(p);
-        if !u.wide.get_untracked() {
-            history.set(false);
-        }
         focus();
     };
-    let actions = move |id: i64, name: String| {
-        let edit = move |action: &'static str| {
-            let name = name.clone();
+    let edit = move |id: i64, name: String, action: &'static str| {
             spawn_local(async move {
                 let result = if action == "delete" {
                     mate_dialog(&format!("Удалить чат «{name}»?"), "", action).await
@@ -153,14 +163,6 @@ pub fn Chat() -> impl IntoView {
                 }
                 busy.set(false);
             });
-        };
-        let rename = edit.clone();
-        view! {
-            <div class="chat-actions">
-                <button title="Переименовать" aria-label="Переименовать чат" disabled=busy on:click=move |_|rename("rename")><i>""</i></button>
-                <button title="Удалить чат" aria-label="Удалить чат" disabled=busy on:click=move |_|edit("delete")><i>""</i></button>
-            </div>
-        }
     };
     let load = move |id: i64, action: &'static str, text: String| {
         if busy.get_untracked() {
@@ -240,9 +242,15 @@ pub fn Chat() -> impl IntoView {
         });
     };
     let submit = move || load(page.with_untracked(|p| p.id), "send", draft.get_untracked());
-    let show_history = move |e: web_sys::MouseEvent| {
-        e.stop_propagation();
-        history.update(|v| *v = !*v)
+    let show_history = move |_| {
+        let open = !history.get_untracked();
+        history.set(open);
+        remember("chatHistoryOpen", if open { "1" } else { "0" });
+    };
+    let sidebar_icon = || view! {
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/>
+        </svg>
     };
     let catalog = sig::<Vec<(String, Vec<String>)>>();
     let fetching = sig::<bool>();
@@ -327,40 +335,48 @@ pub fn Chat() -> impl IntoView {
     view! {
     <div class="chat screen" hidden=move||tab.get()!=0||u.dots.get() class:home=move||welcome.get()
     on:dragover=move|e|e.prevent_default() on:drop=move|e|{e.prevent_default();if let Some(list)=e.data_transfer().and_then(|d|d.files()){attach(u,files,list)}}>
-    <div class="rail glass" hidden=history><button title="История" on:click=show_history><i>""</i></button><button title="Новый чат" disabled=busy on:click=new_chat><i>""</i></button></div>
-    <button class="scrim" hidden=move||!history.get() on:click=show_history aria-label="Закрыть историю"></button><aside class="glass drawer" class:expanded=history inert=move||(!history.get()).then_some("")>
-    <div class="row"><strong>"История"</strong><button on:click=show_history>"×"</button></div>
-    <button class="pill" disabled=busy on:click=new_chat>"+ Новый чат"</button>
-    <input placeholder="Поиск по названию" prop:value=query on:input=move|e|query.set(event_target_value(&e))/>
-    <small>"Диалоги на устройстве"</small>
+    <div class="rail" hidden=history>
+        <button title="История" aria-label="Открыть историю" on:click=show_history>{sidebar_icon()}</button>
+        <button title="Новый чат" aria-label="Новый чат" disabled=busy on:click=new_chat><i>""</i></button>
+    </div>
+    <aside class="drawer" aria-label="История чатов" class:expanded=history hidden=move||!history.get()>
+    <div class="row">
+        <strong>"Чаты"</strong>
+        <button title="Скрыть историю" aria-label="Скрыть историю" on:click=show_history>{sidebar_icon()}</button>
+    </div>
+    <button class="new-chat" disabled=busy on:click=new_chat><i>""</i>"Новый чат"</button>
+    <label class="chat-search"><i aria-hidden="true">""</i><input type="search" aria-label="Поиск чатов" placeholder="Поиск чатов" prop:value=query on:input=move|e|query.set(event_target_value(&e))/></label>
     <div class="list">{move||{
-        let q = query.get().to_lowercase();
+        let q = query.get().trim().to_lowercase();
         let current = page.with(|p| p.id);
         let rows = chats.with(|list| list.iter()
-            .filter(|(_,name)| name.to_lowercase().contains(&q))
-            .map(|(id,name)| {
-                let id = *id;
+            .filter(|(_,name,..)| name.to_lowercase().contains(&q))
+            .map(|&(id,ref name,touched,count)| {
+                let title = name.clone();
                 view! {
                     <div class="chat-row" class:active=id==current>
-                        <button disabled=busy title=name.clone() on:click=move |_|load(id,"open",String::new())>{name.clone()}</button>
-                        {actions(id, name.clone())}
+                        <button disabled=busy title=name.clone() aria-current=(id==current).then_some("true") on:click=move |_|load(id,"open",String::new())>
+                            <strong>{name.clone()}</strong>
+                            <small>{move||activity(now.get()-touched)}<span title="Сообщений"><i aria-hidden="true">""</i>{count}</span></small>
+                        </button>
+                        <button class="remove" title="Удалить" aria-label="Удалить чат" disabled=busy on:click=move |_|edit(id,title.clone(),"delete")><i>""</i></button>
                     </div>
                 }
             }).collect_view());
-        view! {<small hidden=!rows.is_empty()>"Диалогов нет"</small>{rows}}
+        view! {<small hidden=!rows.is_empty()>{if q.is_empty(){"Здесь появятся ваши чаты"}else{"Ничего не найдено"}}</small>{rows}}
     }}</div>
-    <button disabled=busy on:click=move |_|load(page.with_untracked(|p|p.id),"open",String::new())>"Обновить историю"</button>
     </aside>
-    <div class="conversation" on:click=move |_|if !u.wide.get_untracked(){history.set(false)}>
+    <div class="conversation">
     <div class="hello" hidden=move||!welcome.get()><h1>"твоя "{move||prefs.with(|p|p.name.clone())}</h1><div>{greeting}</div></div>
     {move||welcome.get().then(||u.model_changed.get().map(model_notice))}
-    <div class="thread" hidden=move||welcome.get() style:font-size=move||format!("{}px",16+prefs.with(|p|p.scale.clamp(-3,8)))>
     <div class="row topic">{move||{
         let id = page.with(|p| p.id);
-        chats.with(|list| list.iter().find(|c| c.0 == id).map(|(_,name)| view! {
-            <strong>{name.clone()}</strong>{actions(id, name.clone())}
+        chats.with(|list| list.iter().find(|c| c.0 == id).map(|(_,name,..)| {
+            let title = name.clone();
+            view! {<button title="Переименовать чат" aria-label="Переименовать чат" disabled=busy on:click=move |_|edit(id,title.clone(),"rename")><strong>{name.clone()}</strong></button>}
         }))
     }}</div>
+    <div class="thread" hidden=move||welcome.get() style:font-size=move||format!("{}px",16+prefs.with(|p|p.scale.clamp(-3,8)))>
     {move||page.with(|p|p.turns.iter().cloned().enumerate().map(|(n,(q,a))|{
     let mut thumbs=p.previews.get(n).cloned().unwrap_or_default();
     let mut q=q;
@@ -381,7 +397,7 @@ pub fn Chat() -> impl IntoView {
         let label = match (r.summary, r.ms) {
             (true, _) => "Краткое изложение рассуждений".to_owned(),
             (_, Some(ms)) if ms >= 1000 => format!("Думала {:.1} с", ms as f64 / 1000.),
-            _ => "Рассуждения".to_owned(),
+            _ => "Размышления".to_owned(),
         };
         let body = markdown(&r.text);
         view! {<details class="thought"><summary>{label}</summary><div inner_html=body></div></details>}
@@ -391,18 +407,21 @@ pub fn Chat() -> impl IntoView {
     {sent_files(thumbs)}
     <div class="question glass" hidden=q.is_empty()><span>{q.clone()}</span><button title="Копировать" on:click=move |_|copy(q1.clone())><i>""</i></button>
     <button title="Изменить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q2.clone());focus()}><i>""</i></button></div>
+    <div class="reply">
     {thought}
     <div class="answer" inner_html=answer></div>
     <div class="answer-actions">
+    {let text=a.clone();view!{<button title="Озвучить" on:click=move |_|u.run(Input{text:text.clone(),prefs:Some(prefs.get_untracked()),..op("voice_read")})><i>""</i></button>}}
     <button title="Копировать" on:click=move |_|copy(a.clone())><i>""</i></button>
     <button hidden=!last title="Повторить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q.clone());load(page.with_untracked(|p|p.id),"retry",q.clone())}><i>""</i></button>
-    </div>
+    {p.tokens.get(n).copied().flatten().map(|total|view!{<small title="Токены ответа">"↓ "{total}</small>})}
+    </div></div>
     }}).collect_view())}
     {move||u.model_changed.get().map(model_notice)}
     <div hidden=move||!pending.get()>{move||if pending.get(){sent_files(files.get())}else{().into_any()}}<div class="question glass" hidden=move||draft.with(String::is_empty)>{draft}</div>
     {move||pending.get().then(||view!{
         <details class="thought" hidden=move||thoughts.with(String::is_empty) class:working=move||partial.with(String::is_empty)>
-            <summary>{move||if partial.with(String::is_empty){"Думаю…"}else{"Рассуждения"}}</summary>
+            <summary>{move||if partial.with(String::is_empty){"Думаю…"}else{"Размышления"}}</summary>
             <div class="thought-stream">{thoughts}</div>
         </details>
     })}
