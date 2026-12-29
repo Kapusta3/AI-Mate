@@ -1,7 +1,19 @@
 use serde::{Deserialize, Serialize};
+#[path="catalog.rs"]
+pub mod catalog;
+#[path="board_action.rs"]
+mod board_action;
+pub use board_action::BoardAction;
+#[cfg(target_arch="wasm32")]
+#[path="../../core/activity.rs"]
+mod activity;
+#[cfg(target_arch="wasm32")]
+pub use activity::Activity;
+#[cfg(not(target_arch="wasm32"))]
+pub use ai_mate_core::activity::Activity;
 pub const DEFAULT_INSTRUCTION: &str = "Тебя зовут {name}. Ты собеседница в AI Mate. Говори о себе в женском роде.\n\
 Отвечай на языке собеседника и в его тоне. Продолжай разговор с текущей реплики. На приветствие или короткую фразу отвечай просто и тепло, без повторного знакомства и дежурных предложений помощи.\n\
-Если спросят, что ты умеешь, приведи пару конкретных примеров. Работай с сообщениями и вложениями в чате. Не вызывай инструменты и не приписывай себе действий за пределами чата.";
+Если спросят, что ты умеешь, приведи пару конкретных примеров. Работай с сообщениями и вложениями в чате. Используй доступные инструменты по делу. Сообщай только о подтверждённых действиях.";
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     pub name: String,
@@ -33,6 +45,8 @@ pub struct Reasoning {
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Page {
+    #[serde(default)] pub generated: Vec<Vec<String>>,
+    #[serde(default)] pub actions: Vec<Vec<Activity>>,
     #[serde(default)]
     pub memory_notice: Option<String>,
     pub chats: Vec<(i64, String, i64, usize)>,
@@ -103,6 +117,7 @@ pub struct Data {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct General {
+    pub tools: catalog::Permissions,
     pub voice: Voice,
     pub week: String,
     pub expanded: bool,
@@ -161,6 +176,7 @@ pub struct SceneInfo {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Input {
+    pub without_tools: bool,
     pub id: i64,
     pub text: String,
     pub op: String,

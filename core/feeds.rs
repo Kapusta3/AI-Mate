@@ -24,11 +24,16 @@ fn fetch_json(url: &str, options: &[&str]) -> Option<serde_json::Value> {
 
 pub fn ss14() -> Option<serde_json::Value> {
     ss14_from(|url| {
-        fetch_json(url, &["--compressed", "--connect-timeout", "4", "--max-time", "9"])
+        fetch_json(
+            url,
+            &["--compressed", "--connect-timeout", "4", "--max-time", "9"],
+        )
     })
 }
 
-fn ss14_from(mut fetch: impl FnMut(&str) -> Option<serde_json::Value>) -> Option<serde_json::Value> {
+fn ss14_from(
+    mut fetch: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
     // Same pair of public hubs as SS14.Launcher (ConfigConstants.DefaultHubUrls).
     for url in [
         "https://hub.spacestation14.com/api/servers",
@@ -55,7 +60,12 @@ fn ss14_from(mut fetch: impl FnMut(&str) -> Option<serde_json::Value>) -> Option
 fn ss14_retries_only_unusable_hubs() {
     use serde_json::json;
     let live = json!([{"address":"ss14://test","statusData":{"name":"Test","players":0}}]);
-    for bad in [None, Some(json!({})), Some(json!([])), Some(json!([null, {}]))] {
+    for bad in [
+        None,
+        Some(json!({})),
+        Some(json!([])),
+        Some(json!([null, {}])),
+    ] {
         let result = ss14_from(|url| match url {
             "https://hub.spacestation14.com/api/servers" => bad.clone(),
             "https://hub.fallback.spacestation14.com/api/servers" => Some(live.clone()),
@@ -111,6 +121,31 @@ fn is_city(v: &serde_json::Value) -> bool {
 }
 
 pub fn cities(query: &str) -> Option<serde_json::Value> {
+    cities_in(query, "ru", false)
+}
+
+fn weather_json(url: &str, retry: bool) -> Option<serde_json::Value> {
+    if retry {
+        fetch_json(
+            url,
+            &[
+                "--connect-timeout",
+                "4",
+                "--max-time",
+                "8",
+                "--retry",
+                "1",
+                "--retry-delay",
+                "1",
+                "--retry-max-time",
+                "10",
+            ],
+        )
+    } else {
+        json(url)
+    }
+}
+fn cities_in(query: &str, lang: &str, retry: bool) -> Option<serde_json::Value> {
     let query = query.trim();
     if !(2..=90).contains(&query.chars().count()) {
         return Some(serde_json::json!([]));
@@ -119,9 +154,12 @@ pub fn cities(query: &str) -> Option<serde_json::Value> {
         .bytes()
         .map(|b| format!("%{b:02X}"))
         .collect::<String>();
-    let result = json(&format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={q}&count=30&language=ru"
-    ))?;
+    let result = weather_json(
+        &format!(
+            "https://geocoding-api.open-meteo.com/v1/search?name={q}&count=30&language={lang}"
+        ),
+        retry,
+    )?;
     Some(serde_json::Value::Array(
         result["results"]
             .as_array()
@@ -134,6 +172,131 @@ pub fn cities(query: &str) -> Option<serde_json::Value> {
     ))
 }
 
+// Keep exact matching for the widget. Chat models frequently translate place
+// names, so request geocoding in the language of the actual tool argument.
+pub fn tool_weather(query: &str) -> Result<serde_json::Value, String> {
+    tool_weather_with(
+        query,
+        |q, lang| cities_in(q, lang, true),
+        |url| weather_json(url, true),
+    )
+}
+// Translate WMO codes here so smaller models don't infer cloud cover from
+// precipitation probability. https://open-meteo.com/en/docs
+fn describe_weather(row: &mut serde_json::Value) {
+    let Some(code) = row["weather_code"].as_u64() else {
+        return;
+    };
+    let label = match code {
+        0 => "ясно",
+        1 => "преимущественно ясно",
+        2 => "переменная облачность",
+        3 => "пасмурно",
+        45 => "туман",
+        48 => "туман с изморозью",
+        51 | 53 | 55 => "морось",
+        56 | 57 => "переохлаждённая морось",
+        61 => "небольшой дождь",
+        63 => "дождь",
+        65 => "сильный дождь",
+        66 | 67 => "ледяной дождь",
+        71 => "небольшой снег",
+        73 => "снег",
+        75 => "сильный снег",
+        77 => "снежные зёрна",
+        80..=82 => "ливневый дождь",
+        85 | 86 => "снежные заряды",
+        95 => "гроза",
+        97 => "сильная гроза",
+        96 | 99 => "гроза с градом",
+        _ => return,
+    };
+    row["conditions"] = label.into();
+}
+fn tool_weather_with(
+    query: &str,
+    mut lookup: impl FnMut(&str, &str) -> Option<serde_json::Value>,
+    mut forecast: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let mut parts = query.split(',').map(str::trim);
+    let city = parts.next().unwrap_or_default();
+    if !(2..=90).contains(&city.chars().count()) {
+        return Err("Укажите название города".into());
+    }
+    let region = parts.next().unwrap_or_default().to_lowercase();
+    let lang = if city.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё')) {
+        "ru"
+    } else {
+        "en"
+    };
+    let locations = lookup(city, lang)
+        .ok_or("Сервис поиска городов Open-Meteo не отвечает. Повторите позже.")?;
+    let normalize = |s: &str| s.to_lowercase().replace('ё', "е").replace(['’', '\''], "");
+    let key = normalize(city);
+    let place = locations.as_array().into_iter().flatten().find(|p|{
+        is_city(p) && p["name"].as_str().is_some_and(|s|normalize(s)==key)
+            && (region.is_empty() || ["admin1","admin2","country","country_code"].iter().any(|field|
+                p[*field].as_str().is_some_and(|s|s.to_lowercase().contains(&region))))
+    })
+        .ok_or("Город не найден. Передайте только название в именительном падеже, без региона, либо уточните его у пользователя.")?;
+    let (x, y) = (
+        place["latitude"].as_f64().unwrap(),
+        place["longitude"].as_f64().unwrap(),
+    );
+    let url=format!("https://api.open-meteo.com/v1/forecast?latitude={x}&longitude={y}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,weather_code,wind_speed_10m_max&forecast_days=8&timezone=auto");
+    let data = forecast(&url)
+        .ok_or("Сервис прогноза Open-Meteo временно недоступен. Название города распознано.")?;
+    let daily = &data["daily"];
+    let times = daily["time"]
+        .as_array()
+        .filter(|d| d.len() >= 2)
+        .ok_or("Open-Meteo не вернул прогноз на завтра")?;
+    let mut days = vec![];
+    for (i, date) in times.iter().enumerate() {
+        let mut row = serde_json::json!({"date":date});
+        for key in [
+            "temperature_2m_max",
+            "temperature_2m_min",
+            "precipitation_probability_max",
+            "precipitation_sum",
+            "weather_code",
+            "wind_speed_10m_max",
+        ] {
+            row[key] = daily[key][i].clone();
+        }
+        describe_weather(&mut row);
+        days.push(row)
+    }
+    let mut current = data["current"].clone();
+    describe_weather(&mut current);
+    Ok(serde_json::json!({
+        "city":place["name"],"timezone":data["timezone"],"current":current,"units":data["daily_units"],
+        "today":times[0],"tomorrow":times[1],"days":days
+    }))
+}
+#[test]
+fn forecast_language_and_errors() {
+    for (city, expected) in [("Симферополь", "ru"), ("Simferopol", "en")] {
+        let result=tool_weather_with(city,|q,lang|{
+            assert_eq!(lang,expected);
+            Some(serde_json::json!([{"id":1,"name":q,"feature_code":"PPLA2","latitude":44.96,"longitude":34.11}]))
+        },|url|{
+            assert!(url.contains("latitude=44.96&longitude=34.11"));
+            Some(serde_json::json!({"daily":{"time":["2026-12-31","2027-01-01"],"temperature_2m_max":[1,3],"weather_code":[0,3]}}))
+        }).unwrap();
+        assert_eq!(result["tomorrow"], "2027-01-01");
+        assert_eq!(result["days"][1]["conditions"], "пасмурно");
+        assert_eq!(result["days"][1]["temperature_2m_max"], 3);
+    }
+    assert!(tool_weather_with("Москва", |_, _| None, |_| None)
+        .unwrap_err()
+        .contains("не отвечает"));
+    assert!(
+        tool_weather_with("моск", |_, _| Some(serde_json::json!([])), |_| None)
+            .unwrap_err()
+            .contains("не найден")
+    );
+}
 pub fn weather(city: &str, id: i64) -> Option<serde_json::Value> {
     let auto = city.is_empty() && id == 0;
     let (x, y, name) = if auto {

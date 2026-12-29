@@ -9,6 +9,13 @@ document.addEventListener("mousedown",e=>{
   const op=e.detail===2 ? "size" : "drag";
   window.__TAURI__.core.invoke("chrome",{input:{op}}).catch(window.showNotice);
 },true);
+document.addEventListener("click",event=>{
+  const link=event.target.closest?.(".reply a");
+  if(!link)return;
+  event.preventDefault();
+  if(event.target.matches("img"))return;
+  if(link.protocol==="https:")window.__TAURI__.core.invoke("workspace",{input:{op:"source",text:link.href}}).catch(window.showNotice);
+});
 window.sendChat=async(input,onDelta)=>{
   const {Channel,invoke}=window.__TAURI__.core;
   const deltas=new Channel();
@@ -75,6 +82,8 @@ const mount = new MutationObserver(() => {
   mount.disconnect();
   setupDesktopWidgets();
   const settings=document.querySelector(".settings");
+  // Keep the blocking wheel listener off the chat so WebView can scroll it natively.
+  settings.addEventListener("wheel",scrollSettings,{passive:false});
   const side=settings.querySelector("aside");
   const reduced=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
   function highlight(){
@@ -120,6 +129,17 @@ const mount = new MutationObserver(() => {
   const pool=document.createElement("div");
   pool.className="pool";
   wall.append(pool);
+  // Avoid recompositing the full-screen blurred gradient while the chat moves.
+  let resumePool;
+  document.querySelector(".chat .thread").addEventListener("scroll",()=>{
+    if(pool.hidden)return;
+    if(!resumePool)pool.classList.add("paused");
+    clearTimeout(resumePool);
+    resumePool=setTimeout(()=>{
+      pool.classList.remove("paused");
+      resumePool=undefined;
+    },180);
+  },{passive:true});
   for(let n=0;n<12;n++){
     const drop=document.createElement("b");
     drop.style.cssText="left:"+((n*37)%109-13)+"%;width:"+(15+n*13%21)+"vmax;animation-duration:"+(17+n*7%16)+"s;animation-delay:-"+(n*8+5)+"s";
@@ -249,7 +269,7 @@ mount.observe(document.body,{childList:true,subtree:true});
 
 // A critically damped spring keeps velocity continuous across wheel events.
 const scrolling=new WeakMap();
-document.addEventListener("wheel",e=>{
+function scrollSettings(e){
   if(e.ctrlKey||e.shiftKey||!e.cancelable||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY)||
      matchMedia("(prefers-reduced-motion: reduce)").matches)return;
   const el=e.composedPath().find(n=>n instanceof HTMLElement && n.scrollHeight>n.clientHeight+1 &&
@@ -278,7 +298,7 @@ document.addEventListener("wheel",e=>{
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-},{passive:false});
+}
 document.addEventListener("pointerdown",e=>{
   for(const node of e.composedPath())scrolling.delete(node);
 },true);
@@ -287,18 +307,25 @@ document.addEventListener("pointerdown",e=>{
 document.addEventListener("click",e=>{
   const label=e.target.closest("label");
   if(label?.querySelector("select")&&!e.target.closest("select,option"))e.preventDefault();
-  const file=e.target.closest(".preview-file,.attachment");
+  const file=e.target.closest(".preview-file,.attachment,.reply img");
   if(!file || e.target.closest(".attachment button"))return;
-  const src=file.querySelector("img")?.src;
+  if(file.dataset.photo){
+    file.onerror=()=>{file.removeAttribute("src");window.showNotice("Не удалось загрузить фото")};
+    file.onload=()=>{delete file.dataset.photo};
+    file.src=file.dataset.photo;
+    return;
+  }
+  const src=file.matches("img")?file.src:file.querySelector("img")?.src;
   const data=file.dataset.text;
   if(!src&&!data)return;
   const dialog=document.createElement("dialog");
   dialog.className="file-view";
   dialog.innerHTML='<div><strong></strong><button aria-label="Закрыть">×</button></div><section></section>';
-  dialog.querySelector("strong").textContent=file.title;
+  dialog.querySelector("strong").textContent=file.title||file.alt||"Фото";
   const pane=dialog.querySelector("section");
   if(src){
     const image=new Image();
+    image.referrerPolicy="no-referrer";
     image.src=src;
     image.alt=file.title;
     image.onclick=()=>pane.classList.toggle("zoomed");

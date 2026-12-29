@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Turn {
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub generated: Vec<String>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub actions: Vec<crate::activity::Activity>,
     #[serde(flatten)]
     pub usage: crate::provider::TokenUsage,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
@@ -40,7 +44,7 @@ impl Chat {
                     .is_some_and(|v| v.name == p.name && v.url == p.url && v.codex == p.codex)
             })
             .take(12)
-            .map(|t| (t.question.clone(), t.answer.clone()))
+            .map(|t| (t.question.clone(), crate::provider::split_thought(&t.answer).1.to_owned()))
             .collect();
         history.reverse();
         history

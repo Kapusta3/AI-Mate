@@ -18,16 +18,29 @@ async fn stream_answer(input: Input, emit: impl FnMut(String, String) + 'static)
 }
 fn markdown(s: &str) -> String {
     let mut out = String::new();
+    let mut link=false;
+    let mut image=false;
     html::push_html(
         &mut out,
         Parser::new(s).filter_map(|e| match e {
             Event::Html(t) | Event::InlineHtml(t) => Some(Event::Text(t)),
-            Event::Start(Tag::Link { .. } | Tag::Image { .. })
-            | Event::End(TagEnd::Link | TagEnd::Image) => None,
+            Event::Start(tag @ Tag::Link { .. })=>{
+                link=matches!(&tag,Tag::Link{dest_url,..} if dest_url.starts_with("https://"));
+                link.then_some(Event::Start(tag))
+            }
+            Event::End(TagEnd::Link)=>std::mem::take(&mut link).then_some(Event::End(TagEnd::Link)),
+            Event::Start(tag @ Tag::Image { .. })=>{
+                image=matches!(&tag,Tag::Image{dest_url,..} if dest_url.starts_with("https://") ||
+                    ["png","jpeg","webp","gif"].iter().any(|mime|dest_url.starts_with(&format!("data:image/{mime};base64,"))));
+                image.then_some(Event::Start(tag))
+            }
+            Event::End(TagEnd::Image)=>std::mem::take(&mut image).then_some(Event::End(TagEnd::Image)),
             other => Some(other),
         }),
     );
-    out
+    // Keep remote URLs inert until the user chooses to load the photo.
+    out.replace("<img src=\"https://", "<img data-photo=\"https://")
+        .replace("<img ", "<img loading=\"lazy\" decoding=\"async\" referrerpolicy=\"no-referrer\" ")
 }
 type Files = Vec<(String, String)>;
 fn attach(u: Ui, files: Sig<Files>, list: web_sys::FileList) {
@@ -109,6 +122,8 @@ pub fn Chat() -> impl IntoView {
     let cut = sig::<Option<usize>>();
     let partial = sig::<String>();
     let thoughts = sig::<String>();
+    let tool_events=sig::<Vec<Activity>>();
+    let off=sig::<bool>();
     let files = sig::<Files>();
     let bottom = NodeRef::<leptos::html::Div>::new();
     let editor = NodeRef::<leptos::html::Textarea>::new();
@@ -176,6 +191,7 @@ pub fn Chat() -> impl IntoView {
 
         pending.set(send);
         if send {
+            tool_events.set(vec![]);
             partial.set(String::new());
             thoughts.set(String::new());
             focus()
@@ -191,11 +207,28 @@ pub fn Chat() -> impl IntoView {
             },
             cut: cut.get_untracked(),
             files: outgoing,
+            without_tools:off.get_untracked(),
             ..op(action)
         };
         spawn_local(async move {
             let result: Result<Page, String> = match action {
                 "send" | "retry" => stream_answer(input, move |kind, delta| {
+                    if kind=="schedule"{
+                        if let Ok(item)=serde_json::from_str::<(String,BoardAction)>(&delta){u.board_action.set(Some(item));return}
+                        if let Ok(item)=serde_json::from_str(&delta){u.schedule.set(Some(item))}
+                        return;
+                    }
+                    if kind=="activity"{
+                        if let Ok(a)=serde_json::from_str::<Activity>(&delta){
+                            if a.status=="ask"{u.approval.set(Some(a.clone()))}
+                            else if u.approval.with_untracked(|v|v.as_ref().is_some_and(|old|old.id==a.id)){u.approval.set(None)}
+                            tool_events.update(|v|{
+                                if let Some(old)=v.iter_mut().find(|old|old.id==a.id){*old=a}else{v.push(a)}
+                            });
+                            request_animation_frame(move||if let Some(el)=bottom.get_untracked(){el.scroll_into_view()});
+                        }
+                        return;
+                    }
                     if kind == "reasoning" {
                         thoughts.update(|s| s.push_str(&delta));
                         return;
@@ -238,6 +271,7 @@ pub fn Chat() -> impl IntoView {
                 Err(e) => notify(e),
             }
             busy.set(false);
+            u.approval.set(None);
             pending.set(false);
         });
     };
@@ -396,7 +430,7 @@ pub fn Chat() -> impl IntoView {
     let thought = p.reasoning.get(n).filter(|r| !r.text.trim().is_empty()).map(|r| {
         let label = match (r.summary, r.ms) {
             (true, _) => "Краткое изложение рассуждений".to_owned(),
-            (_, Some(ms)) if ms >= 1000 => format!("Думала {:.1} с", ms as f64 / 1000.),
+            (_, Some(ms)) if ms >= 1000 => format!("Размышления · {:.1} с", ms as f64 / 1000.),
             _ => "Размышления".to_owned(),
         };
         let body = markdown(&r.text);
@@ -409,6 +443,8 @@ pub fn Chat() -> impl IntoView {
     <button title="Изменить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q2.clone());focus()}><i>""</i></button></div>
     <div class="reply">
     {thought}
+    {tools::log(p.actions.get(n).cloned().unwrap_or_default(),false)}
+    {sent_files(p.generated.get(n).into_iter().flatten().map(|url|("Рисунок ИИ".into(),url.clone())).collect())}
     <div class="answer" inner_html=answer></div>
     <div class="answer-actions">
     {let text=a.clone();view!{<button title="Озвучить" on:click=move |_|u.run(Input{text:text.clone(),prefs:Some(prefs.get_untracked()),..op("voice_read")})><i>""</i></button>}}
@@ -425,7 +461,8 @@ pub fn Chat() -> impl IntoView {
             <div class="thought-stream">{thoughts}</div>
         </details>
     })}
-    <div class="live">{move||if partial.with(String::is_empty)&&thoughts.with(String::is_empty){"Жду ответ…".into()}else{partial.get()}}</div></div>
+    {move||tools::log(tool_events.get(),true)}
+    <div class="live">{move||if partial.with(String::is_empty)&&thoughts.with(String::is_empty)&&tool_events.with(Vec::is_empty){"Жду ответ…".into()}else{partial.get()}}</div></div>
     <div node_ref=bottom></div>
     </div>
     <div class="composer">
@@ -446,6 +483,7 @@ pub fn Chat() -> impl IntoView {
     <div class="row controls">
     <label class="plus" title="Добавить файлы"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
     <input type="file" multiple hidden disabled=busy on:change=move|e|{let input=event_target::<web_sys::HtmlInputElement>(&e);if let Some(list)=input.files(){attach(u,files,list)}input.set_value("")}/></label>
+    <tools::Quick off=off/>
     <button class="gold" title="Подключения" on:click=move |_|u.ai_settings()>{move||options.with(|o|o.active.name.clone())}</button>
     <details class="thinking"><summary><b title=model>{model}</b><span>{move||effort_label(&effort())}</span></summary>
     <div class="efforts">

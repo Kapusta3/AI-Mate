@@ -5,6 +5,7 @@ include!("update.rs");
 mod chrome;
 mod desktop_widgets;
 mod exchange;
+mod assistant_tools;
 mod tts;
 mod shell;
 mod workspace;
@@ -219,22 +220,27 @@ fn write_profiles(s: &Saved) -> Result<()> {
 }
 fn page(db: &Store, c: Chat) -> Result<Page> {
     Ok(Page {
+        actions:c.turns.iter().map(|t|t.actions.clone()).collect(),
         memory_notice: None,
         chats: db.list().map_err(err)?,
         id: c.id,
         draft: c.draft,
         tokens: c.turns.iter().map(|t| t.usage.total).collect(),
+        generated:c.turns.iter().map(|t|t.generated.clone()).collect(),
         previews:c.turns.iter().map(|t|t.previews.clone()).collect(),
         models: c.turns.iter().map(|t| t.profile.as_ref().map(|p| p.model.clone())).collect(),
         reasoning: c.turns.iter().map(|t| Reasoning {
-            text: t.reasoning.clone(),
+            text: {
+                let (inline,_)=provider::split_thought(&t.answer);
+                if t.reasoning.is_empty(){inline.to_owned()}else{t.reasoning.clone()}
+            },
             ms: t.reasoning_ms,
             summary: t.profile.as_ref().is_some_and(|p| p.codex),
         }).collect(),
         turns: c
             .turns
             .into_iter()
-            .map(|t| (t.display.unwrap_or(t.question), t.answer))
+            .map(|t| (t.display.unwrap_or(t.question), provider::split_thought(&t.answer).1.to_owned()))
             .collect(),
     })
 }
@@ -258,7 +264,8 @@ fn personality(db: &Store) -> Result<(String, String)> {
 
 fn companion_template(text: &str, name: &str) -> String {
     let template = name_template(text, name);
-    if template.replace("\r\n", "\n").trim() == "Тебя зовут {name}.\nОтвечай на языке пользователя. Только текст, без инструментов и файлов." {
+    let legacy=DEFAULT_INSTRUCTION.replace("Используй доступные инструменты по делу. Сообщай только о подтверждённых действиях.","Не вызывай инструменты и не приписывай себе действий за пределами чата.");
+    if template.replace("\r\n","\n").trim()==legacy || template.replace("\r\n", "\n").trim() == "Тебя зовут {name}.\nОтвечай на языке пользователя. Только текст, без инструментов и файлов." {
         return DEFAULT_INSTRUCTION.into();
     }
     template
@@ -286,7 +293,7 @@ fn name_template(text: &str, name: &str) -> String {
 fn instruction(db: &Store) -> Result<String> {
     let (name, template) = personality(db)?;
     let prefix = if template.starts_with("Тебя зовут {name}.") { "" } else { "Тебя зовут {name}.\n" };
-    Ok(format!("{prefix}{template}").replace("{name}", &name))
+    Ok(format!("{prefix}{template}\nФото отправляй как ![описание](прямая HTTPS-ссылка на изображение). Не выдумывай ссылки.").replace("{name}", &name))
 }
 
 #[test]
@@ -357,7 +364,9 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
         cut.is_none() && input.arg != "fallback",
     );
     let start = Instant::now();
-    let (answer, usage, reasoning) = exchange::ask(protocol::Request::Converse {
+    let tools=assistant_tools::configure(&general,target.profile.codex,input.without_tools,&mut instruction);
+    let (answer, usage, reasoning, actions, generated) = exchange::ask(protocol::Request::Converse {
+        tools,
         memory,
         target: target.clone(),
         chat: id,
@@ -387,8 +396,9 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
     }
     let elapsed_ms=start.elapsed().as_millis() as u64;
     for (_,url) in &mut previews{*url=thumbnail(url).unwrap_or_default()}
+    let used_emotion = actions.iter().any(|a|a.key=="emotion");
     c.turns.push(history::Turn {
-        previews,display,
+        actions,previews,display,generated,
         question: text,
         answer,
         reasoning: reasoning.text,
@@ -400,7 +410,7 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
     });
     db.save(&mut c).map_err(err)?;
     let memory_notice = after_reply.run(&c, target, !general.no_context);
-    if db.smile().unwrap_or(false) {
+    if !used_emotion && db.smile().unwrap_or(false) {
         workspace::smile_after_reply();
     }
     let mut result = page(db, c)?;
@@ -455,7 +465,7 @@ fn main() {
             desktop_widgets::widget_action,
             workspace::workspace,
             background::background,
-            exchange::stop,
+            exchange::stop, assistant_tools::tool_decision,
             open_chat,
             send_message,
             memory::memory,

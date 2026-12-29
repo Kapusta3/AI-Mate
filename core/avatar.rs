@@ -1,3 +1,4 @@
+mod expression;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -362,6 +363,22 @@ pub(crate) fn from_snapshot(
 }
 
 impl Scene {
+    pub fn react(&self,kind:&str,arg:&str)->Result<String,String>{
+        if self.id.is_empty() || !self.visible {return Err("Включите персонажа".into())}
+        match kind {
+            "emotion"=>return expression::show(self,arg,2300),
+            "animation"=>{
+                let assets=call("assets.list",json!({}))?;
+                let names:Vec<_>=assets.as_array().into_iter().flatten().filter_map(Value::as_str)
+                    .filter(|s|s.rsplit_once('.').is_some_and(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"anim"|"fbx"|"unitymotion"))).collect();
+                if arg=="list"{return Ok(json!(names).to_string())}
+                if !names.contains(&arg){return Err("Клип не найден. Запросите list".into())}
+                call("animation.play",json!({"id":self.id,"clip":arg,"once":true,"fade":0.25}))?;
+            }
+            _=>return Err("Неизвестная эмоция".into())
+        }
+        Ok("Выполнено".into())
+    }
     pub fn all_hidden(&self) -> bool {
         !self.actors.is_empty() && self.actors.iter().all(|actor| !actor.visible)
     }
@@ -423,15 +440,7 @@ impl Scene {
                 call("tray.open", json!({}))?;
             }
             Command::Smile => {
-                for weight in [0.7, 0.0] {
-                    call(
-                        "expression.set",
-                        json!({"id":self.id,"name":"happy","weight":weight}),
-                    )?;
-                    if weight > 0.0 {
-                        std::thread::sleep(Duration::from_millis(900))
-                    }
-                }
+                expression::show(self,"happy",900)?;
             }
             Command::Disable | Command::Choose(..) | Command::Rename(_) | Command::Toggle => {
                 let update = |patch: Value| json!({"op":"update","id":self.id,"patch":patch});

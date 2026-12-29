@@ -5,7 +5,12 @@ use crate::provider::{Target, TokenUsage};
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Request {
     Status,
-    Prepare { target: Target, instruction:String },
+    Prepare {
+        #[serde(default)]
+        tools: crate::tools::ToolSet,
+        target: Target,
+        instruction: String,
+    },
     Check {
         target: Target,
     },
@@ -18,6 +23,8 @@ pub enum Request {
         text: String,
     },
     Converse {
+        #[serde(default)]
+        tools: crate::tools::ToolSet,
         #[serde(default)]
         memory: String,
         #[serde(default)]
@@ -40,6 +47,17 @@ pub enum Request {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Reply {
+    Generated { data: String },
+    ToolCall {
+        name: String,
+        arguments: serde_json::Value,
+    },
+    Activity {
+        text: String,
+    },
+    Schedule {
+        text: String,
+    },
     Ready,
     Delta {
         text: String,

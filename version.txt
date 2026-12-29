@@ -1,2 +1,2 @@
-0.2.0
-Reworked memory, debugged TTS and else.
+0.2.1
+Added tools support and reworked filesender for AI.

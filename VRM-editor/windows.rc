@@ -1,7 +1,7 @@
 1 ICON "../desktop/icons/icon.ico"
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION 0,2,1,0
+PRODUCTVERSION 0,2,1,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -12,8 +12,8 @@ BEGIN
       VALUE "FileDescription", "AI Mate - VRM Editor & Overlay"
       VALUE "ProductName", "AI Mate"
       VALUE "OriginalFilename", "ai-mate.exe"
-      VALUE "FileVersion", "0.2.0"
-      VALUE "ProductVersion", "0.2.0"
+      VALUE "FileVersion", "0.2.1"
+      VALUE "ProductVersion", "0.2.1"
     END
   END
   BLOCK "VarFileInfo"

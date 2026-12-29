@@ -40,6 +40,7 @@ fn ask(target: &Target, query: &str, graph: &Memory) -> (String, String) {
     let mut instruction = crate::DEFAULT_INSTRUCTION.replace("{name}", "Альма");
     let (memory, _) = graph.prepare(&mut instruction, true, query, true);
     let request = Request::Converse {
+        tools: Default::default(),
         memory: memory.clone(),
         instruction,
         image: None,

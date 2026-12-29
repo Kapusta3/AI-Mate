@@ -28,6 +28,32 @@ function fixtures(source) {
     }
     if(cmd==="settings"||cmd==="apply")return {profiles,active};
     if(cmd==="open_chat")return empty;
+    if(cmd==="tool_decision"){
+      window.decision(input);
+      return;
+    }
+    if(cmd==="send_message" && input.text==="Проверка инструментов"){
+      const action={id:"confirm",title:"Таймер",detail:"Запустить на 60 сек.",status:"ask",sources:[]};
+      deltas.onmessage({result:"activity",text:JSON.stringify(action)});
+      window.approved=await new Promise(resolve=>window.decision=resolve);
+      deltas.onmessage({result:"schedule",text:JSON.stringify(["confirm",Math.floor(Date.now()/1000)+60,null])});
+      window.scheduled=await new Promise(resolve=>window.decision=resolve);
+      for (const cmd of [
+        {kind:"notes",index:null,before:null,value:"Звонок",at:0},
+        {kind:"tasks",index:null,before:null,value:"Тест",at:0},
+        {kind:"tasks",index:0,before:"○ Тест",value:"done",at:0},
+        {kind:"events",index:null,before:null,value:"2029-01-02 Проверка",at:0},
+        {kind:"notes",index:0,before:"Звонок",value:null,at:0}
+      ]) {
+        deltas.onmessage({result:"schedule",text:JSON.stringify(["change",cmd])});
+        const receipt=await new Promise(resolve=>window.decision=resolve);
+        if(receipt.op!=="allow") throw Error("Widget command failed: "+cmd.kind);
+      }
+      action.status="done";
+      action.elapsed_ms=125; action.key="timer";action.outcome="Сохранено в виджете";
+      deltas.onmessage({result:"activity",text:JSON.stringify(action)});
+      return {...empty,id:1,turns:[[input.text,"[Источник](https://example.org) [Нельзя](javascript:alert) ![Фото](https://example.org/photo.gif) ![Нет](file:///private)"]],actions:[[action]]};
+    }
     if(cmd==="send_message"){
       deltas.onmessage({result:"reasoning",text:"Проверка "});
       deltas.onmessage({result:"reasoning",text:"данных"});
@@ -38,6 +64,7 @@ function fixtures(source) {
       await new Promise(resolve=>window.continueChat=resolve);
       return {...empty,id:7,chats,turns:[["Старый чат","Архив"],["Обычный режим","Тест"],[input.text,"Первая часть"]],
         models:["gpt-test","gpt-test","google/gemma-4-e4b"],
+        generated:[[],[],["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="]],
         reasoning:[{text:"",summary:true,ms:null},{text:"Краткий план",summary:true,ms:600},
           {text:"Проверка данных",summary:false,ms:1720}]};
     }
@@ -148,6 +175,46 @@ function fixtures(source) {
     await page.locator('.drawer [title="Скрыть историю"]').click();
     await page.reload();
     await page.locator('.rail [title="История"]').waitFor();
+    await page.locator(".tool-toggle").click();
+    await page.locator(".tool-quick button").click();
+    await page.locator("#assistant-tools").waitFor();
+    assert.equal(await page.locator(".tool-rule").count(),36);
+    const filter=page.locator(".tool-filter input");
+    await filter.fill("снимок");
+    assert.equal(await page.locator(".tool-rule:visible").count(),1);
+    assert.equal(await page.locator(".tool-rule:visible option").count(),2);
+    await filter.fill("калькулятор");
+    await page.getByLabel("Калькулятор",{exact:true}).selectOption("ask");
+    await page.locator("#save-preferences").click();
+    await page.locator("#save-preferences").waitFor({state:"hidden"});
+    assert.equal(await page.getByLabel("Калькулятор",{exact:true}).inputValue(),"ask");
+    await page.locator('nav [title="Главная"]').click();
+    await page.locator(".compose-line textarea").fill("Проверка инструментов");
+    await page.locator(".send").click();
+    await page.locator(".tool-approval .primary").click();
+    await page.locator(".reply .tool-log > summary").click();
+    assert.match(await page.locator(".reply .tool-log").innerText(),/Готово/);
+    await page.locator(".reply .tool-entry > summary").first().click();
+    assert.ok(await page.locator(".reply .tool-report").first().isVisible());
+    assert.equal(await page.locator(".reply a").count(),1);
+    const photo=page.locator(".reply img");
+    assert.equal(await photo.count(),1);
+    assert.equal(await photo.getAttribute("src"),null);
+    await page.route("https://example.org/photo.gif",route=>route.fulfill({
+      contentType:"image/gif",body:Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==","base64")
+    }));
+    await photo.click();
+    await page.locator(".reply img:not([data-photo])").click();
+    await page.locator(".file-view img").click();
+    await page.locator(".file-view .zoomed").waitFor();
+    await page.locator(".file-view button").click();
+    assert.deepEqual(await page.evaluate(()=>[window.approved.op,window.scheduled.op,JSON.parse(localStorage.board).timers.length]),["allow","allow",1]);
+    const changed=await page.evaluate(()=>JSON.parse(localStorage.board));
+    assert.deepEqual(changed.notes,[]);
+    assert.deepEqual(changed.tasks,[["Тест",true]]);
+    assert.deepEqual(changed.events,[["2029-01-02","Проверка"]]);
+    await page.evaluate(()=>localStorage.removeItem("board"));
+    await page.reload();
     await page.locator(".compose-line textarea").fill("Тест");
     await page.locator(".send").click();
     const live=page.locator(".live");
@@ -160,7 +227,26 @@ function fixtures(source) {
     await live.filter({hasText:/^Первая часть$/}).waitFor();
     await page.evaluate(()=>window.continueChat());
     await page.locator(".answer").getByText("Первая часть").waitFor();
+    await page.locator(".reply").last().locator(".preview-file").click();
+    await page.locator(".file-view img").evaluate(img=>img.decode());
+    await page.locator(".file-view button").click();
     assert.equal(await live.isVisible(),false);
+    assert.equal(await page.locator(".thread .question").first().evaluate(el=>getComputedStyle(el).backdropFilter),"none");
+    // A long conversation must allow the WebView to handle wheel scrolling.
+    assert.ok(await page.locator(".thread").evaluate(thread=>{
+      const answer=thread.querySelector(".answer");
+      const height=answer.style.minHeight;
+      const top=thread.scrollTop;
+      try{
+        answer.style.minHeight="200vh";
+        thread.scrollTop=0;
+        return thread.scrollHeight>thread.clientHeight && answer.dispatchEvent(
+          new WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY:120}));
+      }finally{
+        answer.style.minHeight=height;
+        thread.scrollTop=top;
+      }
+    }),"Chat wheel event was intercepted");
     assert.equal(await page.locator(".thread .meta").count(),0);
     assert.doesNotMatch(await page.locator(".thread").innerText(),/ток\.|Альма ·/);
     const notices=page.locator(".thread .model-notice");
@@ -168,7 +254,7 @@ function fixtures(source) {
     assert.match(await notices.first().innerText(),/google\/gemma-4-e4b/);
     assert.equal(await thought.count(),2);
     assert.equal(await thought.last().locator("div").isVisible(),false);
-    await thought.last().locator("summary").filter({hasText:"Думала 1.7 с"}).click();
+    await thought.last().locator("summary").filter({hasText:"Размышления · 1.7 с"}).click();
     assert.equal(await thought.last().locator("div").innerText(),"Проверка данных");
     await thought.first().locator("summary").filter({hasText:"Краткое изложение"}).click();
     assert.equal(await thought.first().locator("div").innerText(),"Краткий план");

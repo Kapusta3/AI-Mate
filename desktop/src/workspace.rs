@@ -71,14 +71,45 @@ pub fn scene(cmd: Command, id: &str) -> Result<Scene> {
     *guard = Some(result.clone());
     Ok(result)
 }
-fn media(cmd: &str) -> Result<Value> {
+pub fn react(kind:&str,arg:&str)->Result<String>{
+    let s=SCENE.lock().map_err(err)?.clone().ok_or("Включите персонажа")?;
+    s.react(kind,arg)
+}
+fn media_status(session:&windows::Media::Control::GlobalSystemMediaTransportControlsSession)->Result<Value>{
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
+    let props=session.TryGetMediaPropertiesAsync().and_then(|v|v.get()).map_err(err)?;
+    let playing=session.GetPlaybackInfo().and_then(|p|p.PlaybackStatus()).map_err(err)?==Status::Playing;
+    let timeline=session.GetTimelineProperties().ok();
+    Ok(json!({"playing":playing,"track":props.Title().map_err(err)?.to_string(),"artist":props.Artist().map_err(err)?.to_string(),"album":props.AlbumTitle().map_err(err)?.to_string(),
+        "position_sec":timeline.as_ref().and_then(|v|v.Position().ok()).map(|v|v.Duration/10000000),
+        "duration_sec":timeline.and_then(|v|v.EndTime().ok()).map(|v|v.Duration/10000000)}))
+}
+pub fn media(cmd: &str) -> Result<Value> {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
     let session = Manager::RequestAsync()
         .map_err(err)?
         .get()
         .map_err(err)?
         .GetCurrentSession()
-        .map_err(err)?;
+        .map_err(|_|"Нет активного плеера Windows. Для выбора песни используйте play_music.".to_string())?;
+    if let Some(action)=cmd.strip_prefix("assistant:"){
+        let accepted=match action{
+            "play"|"resume"=>session.TryPlayAsync(),
+            "stop"=>session.TryStopAsync(),
+            "pause"=>session.TryPauseAsync(),
+            "next"=>session.TrySkipNextAsync(),
+            "prev"=>session.TrySkipPreviousAsync(),
+            "status"=>return media_status(&session),
+            _=>return Err("Неизвестная команда плеера".into())
+        }.map_err(err)?.get().map_err(err)?;
+        if !accepted{return Err("Плеер отклонил команду".into())}
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        let status=media_status(&session)?;
+        if matches!(action,"resume"|"play"|"pause"|"stop") && status["playing"]!=matches!(action,"resume"|"play"){
+            return Err("Плеер не подтвердил изменение состояния".into())
+        }
+        return Ok(status)
+    }
     match cmd {
         "prev" => {
             session
@@ -134,6 +165,12 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
     let db = Store::open()?;
     let text = a.text;
     Ok(match a.op.as_str() {
+        "source" => {
+            let url=tauri::Url::parse(&text).map_err(err)?;
+            if url.scheme()!="https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some(){return Err("Нужна ссылка HTTPS".into())}
+            general::open(&general::read(&db),url.as_str())?;
+            json!(true)
+        }
         "voice_install" => json!(tts::install()?),
         "voice_list" => json!(tts::custom_files().map_err(err)?),
         "voice_import" => json!(tts::import_voice().map_err(err)?),
@@ -158,6 +195,7 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }
             json!(true)
         }
+        "tool_folder" => json!(rfd::FileDialog::new().set_title("Разрешённая папка").pick_folder().map(|p|p.to_string_lossy().to_string())),
         "index_files" | "search_files" => json!(general::search(
             &a.prefs.ok_or("Нет настроек")?.general,
             &text,

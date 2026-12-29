@@ -37,7 +37,12 @@ fn command(program: &str) -> Command {
     cmd
 }
 
-fn execute(mut cmd: Command, input: String, timeout: u64, mut on_line: impl FnMut(&str)) -> Result<String, String> {
+fn execute(
+    mut cmd: Command,
+    input: String,
+    timeout: u64,
+    mut on_line: impl FnMut(&str),
+) -> Result<String, String> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -213,11 +218,23 @@ fn parse_json(raw: &str) -> Result<Value, String> {
 pub struct TokenUsage {
     #[serde(default, rename = "tokens", skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
-    #[serde(default, rename = "reasoning_tokens", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "reasoning_tokens",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reasoning: Option<u64>,
 }
 
 impl TokenUsage {
+    fn add(&mut self, next: Self) {
+        if let Some(v) = next.total {
+            self.total = Some(self.total.unwrap_or(0).saturating_add(v));
+        }
+        if let Some(v) = next.reasoning {
+            self.reasoning = Some(self.reasoning.unwrap_or(0).saturating_add(v));
+        }
+    }
     fn update_http(&mut self, usage: &Value) {
         if let Some(total) = usage["completion_tokens"].as_u64() {
             self.total = Some(total);
@@ -229,17 +246,46 @@ impl TokenUsage {
 }
 
 pub(crate) enum StreamPart<'a> {
+    Generated(String),
+    Activity(String),
     Answer(&'a str),
     Reasoning(&'a str),
 }
 
 fn reasoning_text(message: &Value) -> Option<&str> {
-    ["reasoning_content", "reasoning"].into_iter()
+    ["reasoning_content", "reasoning"]
+        .into_iter()
         .find_map(|field| message[field].as_str().filter(|s| !s.is_empty()))
 }
 
+// Some local templates emit a closing tag without the opening tag.
+pub fn split_thought(text: &str) -> (&str, &str) {
+    if let Some((before, after)) = text.rsplit_once("</think>") {
+        if !before.contains('`') && !after.trim().is_empty() {
+            return (
+                before.trim().trim_start_matches("<think>").trim(),
+                after.trim(),
+            );
+        }
+    }
+    ("", text)
+}
+#[test]
+fn separates_local_model_tags() {
+    assert_eq!(split_thought("план\n</think>\nОтвет"), ("план", "Ответ"));
+    assert_eq!(
+        split_thought("<think>план</think> Ответ"),
+        ("план", "Ответ")
+    );
+    assert_eq!(
+        split_thought("Тег `</think>` — пример").1,
+        "Тег `</think>` — пример"
+    );
+}
 #[derive(Default)]
 struct ChatStream {
+    calls: std::collections::BTreeMap<usize, Value>,
+    reasoning: String,
     received: bool,
     done: bool,
     finished: bool,
@@ -250,7 +296,9 @@ struct ChatStream {
 
 impl ChatStream {
     fn read(&mut self, line: &str, emit: &mut dyn FnMut(StreamPart<'_>)) {
-        let Some(data) = line.strip_prefix("data:").map(str::trim) else { return };
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            return;
+        };
         if self.done || self.error.is_some() || data.is_empty() {
             return;
         }
@@ -273,15 +321,45 @@ impl ChatStream {
         self.usage.update_http(&chunk["usage"]);
         let choice = &chunk["choices"][0];
         if let Some(text) = reasoning_text(&choice["delta"]) {
+            self.reasoning.push_str(text);
             emit(StreamPart::Reasoning(text));
         }
-        if let Some(delta) = choice["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(delta) = choice["delta"]["content"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
             self.answer.push_str(delta);
             emit(StreamPart::Answer(delta));
+        }
+        if let Some(parts) = choice["delta"]["tool_calls"].as_array() {
+            for part in parts {
+                let i = part["index"].as_u64().unwrap_or(0) as usize;
+                if i >= crate::tools::LIMIT {
+                    self.error = Some("Слишком много вызовов".into());
+                    return;
+                }
+                let call = self.calls.entry(i).or_insert_with(
+                    || json!({"type":"function","id":"","function":{"name":"","arguments":""}}),
+                );
+                if let Some(id) = part["id"].as_str().filter(|v| !v.is_empty()) {
+                    call["id"] = json!(id);
+                }
+                for key in ["name", "arguments"] {
+                    if let Some(s) = part["function"][key].as_str() {
+                        let old = call["function"][key].as_str().unwrap_or("");
+                        if old.len() + s.len() > 16384 {
+                            self.error = Some("Слишком длинные аргументы".into());
+                            return;
+                        }
+                        call["function"][key] = json!(format!("{old}{s}"));
+                    }
+                }
+            }
         }
         self.finished |= choice["finish_reason"].is_string();
     }
 
+    #[cfg(test)]
     fn finish(self) -> Result<(String, TokenUsage), String> {
         if let Some(error) = self.error {
             return Err(error);
@@ -300,14 +378,25 @@ impl Target {
     /// One independent request, with no chat history, streaming or companion persona.
     pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
         if self.profile.codex {
-            crate::codex_session::Session::start(&self.profile.model, &self.profile.effort, instruction)?
-                .ask(text, &[], None).map(|(answer, ..)| answer)
+            crate::codex_session::Session::start(
+                &self.profile.model,
+                &self.profile.effort,
+                instruction,
+            )?
+            .ask(text, &[], None)
+            .map(|(answer, ..)| answer)
         } else {
-            self.chat(&[], text, &[], instruction).map(|(answer, _)| answer)
+            self.chat(&[], text, &[], instruction)
+                .map(|(answer, _)| answer)
         }
     }
 
-    fn http(&self, path: &str, body: Option<Value>, on_line: impl FnMut(&str)) -> Result<String, String> {
+    fn http(
+        &self,
+        path: &str,
+        body: Option<Value>,
+        on_line: impl FnMut(&str),
+    ) -> Result<String, String> {
         let url = endpoint(&self.profile.url)?;
         let mut cmd = command("curl");
         cmd.args([
@@ -393,17 +482,27 @@ impl Target {
         files: &[(String, String)],
         instruction: &str,
     ) -> Result<(String, Option<u64>), String> {
-        self.complete(turns, text, files, instruction, None)
-            .map(|(answer, usage)| (answer, usage.total))
+        self.complete_with(
+            turns,
+            text,
+            files,
+            instruction,
+            None,
+            &Default::default(),
+            &mut |_, _| Err("Нет инструментов".into()),
+        )
+        .map(|(answer, usage)| (answer, usage.total))
     }
 
-    pub(crate) fn complete(
+    pub(crate) fn complete_with(
         &self,
         turns: &[(String, String)],
         text: &str,
         files: &[(String, String)],
         instruction: &str,
         mut emit: Option<&mut dyn FnMut(StreamPart<'_>)>,
+        tools: &crate::tools::ToolSet,
+        call: &mut crate::tools::Caller<'_>,
     ) -> Result<(String, TokenUsage), String> {
         let mut messages = vec![];
         if !instruction.is_empty() {
@@ -447,27 +546,229 @@ impl Target {
         if let Some(t) = self.profile.top_p {
             payload["top_p"] = json!(t as f64 / 100.0)
         }
-        let mut stream = ChatStream::default();
-        let body = self.http("chat/completions", Some(payload), |line| {
-            if let Some(callback) = emit.as_mut() {
-                stream.read(line, callback);
+        let compact = tools.compact && tools.functions.len() > 8;
+        let mut discoveries = 0;
+        let expected = crate::routing::expected(text, turns)
+            .filter(|name| tools.functions.iter().any(|f| f["name"] == *name));
+        let mut missed = expected;
+        let mut attempted = false;
+        let mut retried = false;
+        let mut retried_empty = false;
+        if !tools.functions.is_empty() {
+            let schemas = if compact {
+                crate::routing::schemas(&tools.functions, text, turns)
+            } else {
+                tools.functions.clone()
+            };
+            payload["tools"] = Value::Array(
+                schemas
+                    .iter()
+                    .map(|f| json!({"type":"function","function":f}))
+                    .collect(),
+            );
+        }
+        let mut totals = TokenUsage::default();
+        let mut first = true;
+        let mut retried_options = false;
+        loop {
+            let mut stream = ChatStream::default();
+            let mut hold = expected.is_some() || self.profile.model.to_lowercase().contains("qwen");
+            let mut start = true;
+            let body = self.http("chat/completions", Some(payload.clone()), |line| {
+                if let Some(callback) = emit.as_mut() {
+                    stream.read(line, &mut |part| {
+                        if let StreamPart::Answer(delta) = part {
+                            if start && delta.trim_start().starts_with('<') {
+                                hold = true
+                            }
+                            start = false;
+                            if hold {
+                                return;
+                            }
+                        }
+                        callback(part)
+                    });
+                }
+            });
+            // An unsupported reasoning option must not disable every function.
+            if first
+                && !stream.received
+                && !retried_options
+                && matches!(&body,Err(m) if m.starts_with("HTTP 400.")||m.starts_with("HTTP 422."))
+            {
+                retried_options = true;
+                for k in ["reasoning_effort", "stream_options", "temperature", "top_p"] {
+                    payload.as_object_mut().unwrap().remove(k);
+                }
+                continue;
             }
-        })?;
-        if stream.received {
-            return stream.finish();
+            // Some local servers reject the tools field. Never retry after a side effect or a streamed delta.
+            let body = match body {
+                Err(ref message)
+                    if first
+                        && !stream.received
+                        && payload.get("tools").is_some()
+                        && (message.starts_with("HTTP 400.")
+                            || message.starts_with("HTTP 422.")) =>
+                {
+                    payload.as_object_mut().unwrap().remove("tools");
+                    first = false;
+                    if let Some(cb) = emit.as_deref_mut() {
+                        cb(StreamPart::Activity(
+                            json!(crate::activity::Activity {
+                                id: "unsupported".into(),
+                                title: "Инструменты".into(),
+                                status: "error".into(),
+                                detail: "Сервер отклонил запрос. Повторяю без инструментов.".into(),
+                                ..Default::default()
+                            })
+                            .to_string(),
+                        ));
+                    }
+                    continue;
+                }
+                result => result?,
+            };
+            first = false;
+            let (message, usage) = if stream.received {
+                if let Some(error) = stream.error {
+                    return Err(error);
+                }
+                if !stream.finished && !stream.done {
+                    return Err("Поток вызова прерван".into());
+                }
+                let (thought, answer) = split_thought(&stream.answer);
+                if !thought.is_empty() && stream.reasoning.is_empty() {
+                    if let Some(cb) = emit.as_deref_mut() {
+                        cb(StreamPart::Reasoning(thought))
+                    }
+                }
+                let mut message = json!({"role":"assistant","content":answer,"tool_calls":stream.calls.into_values().collect::<Vec<_>>()});
+                if !stream.reasoning.is_empty() {
+                    message["reasoning_content"] = json!(stream.reasoning);
+                }
+                (message, stream.usage)
+            } else {
+                // Some compatible servers ignore stream=true and return one JSON object.
+                let response = parse_json(&body)?;
+                if let (Some(callback), Some(text)) = (
+                    emit.as_mut(),
+                    reasoning_text(&response["choices"][0]["message"]),
+                ) {
+                    callback(StreamPart::Reasoning(text));
+                }
+                let mut usage = TokenUsage::default();
+                usage.update_http(&response["usage"]);
+                (response["choices"][0]["message"].clone(), usage)
+            };
+            totals.add(usage);
+            let Some(calls) = message["tool_calls"].as_array().filter(|c| !c.is_empty()) else {
+                if let Some(key) =
+                    missed.filter(|_| !retried && !attempted && payload.get("tools").is_some())
+                {
+                    retried = true;
+                    let schema = tools.functions.iter().find(|f| f["name"] == key).unwrap();
+                    payload["tools"] = json!([{"type":"function","function":schema}]);
+                    payload["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":format!("Для выполнения запроса вызови {key} сейчас. Не обещай сделать это позже.")}));
+                    continue;
+                }
+                let (thought, answer) =
+                    split_thought(message["content"].as_str().unwrap_or_default().trim());
+                if !thought.is_empty() {
+                    if let Some(cb) = emit.as_deref_mut() {
+                        cb(StreamPart::Reasoning(thought))
+                    }
+                }
+                if answer.is_empty() && !retried_empty && !retried && !attempted && tools.enabled()
+                {
+                    retried_empty = true;
+                    payload["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":"Верни ответ или вызови подходящую функцию."}));
+                    continue;
+                }
+                if missed.is_some() && !attempted {
+                    return Ok((
+                        "Модель не вызвала нужную команду. Действие не выполнено.".into(),
+                        totals,
+                    ));
+                }
+                if hold && expected.is_none() && !answer.is_empty() {
+                    if let Some(cb) = emit.as_deref_mut() {
+                        cb(StreamPart::Answer(answer))
+                    }
+                }
+                return if answer.is_empty() {
+                    Err("Модель вернула пустой ответ".into())
+                } else {
+                    Ok((answer.into(), totals))
+                };
+            };
+            if payload.get("tools").is_none() {
+                return Err("Провайдер запросил отключённый инструмент".into());
+            }
+            if calls.len() > crate::tools::LIMIT {
+                return Err("Слишком много вызовов".into());
+            }
+            payload["messages"]
+                .as_array_mut()
+                .unwrap()
+                .push(message.clone());
+            let mut images = vec![];
+            for item in calls {
+                let id = item["id"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or("Нет ID вызова")?;
+                let f = &item["function"];
+                let args = match f["arguments"].as_str() {
+                    Some(s) => {
+                        serde_json::from_str(s).map_err(|_| "Повреждены аргументы инструмента")?
+                    }
+                    None => f["arguments"].clone(),
+                };
+                let name = f["name"].as_str().ok_or("Нет имени инструмента")?;
+                let output = if compact && name == "tool_search" {
+                    discoveries += 1;
+                    if discoveries > 3 {
+                        return Err("Не удалось выбрать инструмент".into());
+                    }
+                    let query = args["names"].as_str().unwrap_or("");
+                    let mut found = vec![];
+                    let schema = payload["tools"].as_array_mut().ok_or("Нет каталога")?;
+                    for fun in &tools.functions {
+                        let key = fun["name"].as_str().unwrap_or("");
+                        if query.split([',', ' ']).any(|k| k == key)
+                            || crate::routing::relevant(query, &[], key)
+                        {
+                            found.push(key);
+                            if !schema.iter().any(|v| v["function"]["name"] == key) {
+                                schema.push(json!({"type":"function","function":fun}))
+                            }
+                        }
+                    }
+                    crate::tools::ToolOutput {
+                        success: !found.is_empty(),
+                        text: format!("Подключены функции {}. Вызови нужную.", found.join(", ")),
+                        image: None,
+                    }
+                } else {
+                    attempted = true;
+                    if missed == Some(name) {
+                        missed = None
+                    }
+                    call(name, args)?
+                };
+                payload["messages"].as_array_mut().unwrap().push(json!({"role":"tool","tool_call_id":id,"content":json!({"success":output.success,"result":output.text}).to_string()}));
+                if let Some(url) = output.image {
+                    images.push(json!({"type":"image_url","image_url":{"url":url}}));
+                }
+            }
+            if !images.is_empty() {
+                payload["messages"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"role":"user","content":images}));
+            }
         }
-        // Some compatible servers ignore stream=true and return one JSON object.
-        let response = parse_json(&body)?;
-        if let (Some(callback), Some(text)) = (emit, reasoning_text(&response["choices"][0]["message"])) {
-            callback(StreamPart::Reasoning(text));
-        }
-        let answer = response["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-        if answer.trim().is_empty() {
-            return Err("Модель вернула пустой ответ".into());
-        }
-        let mut usage = TokenUsage::default();
-        usage.update_http(&response["usage"]);
-        Ok((answer.trim().into(), usage))
     }
 }
 
@@ -487,6 +788,7 @@ mod tests {
             stream.read(line, &mut |part| match part {
                 StreamPart::Answer(s) => text.push_str(s),
                 StreamPart::Reasoning(s) => reasoning.push_str(s),
+                StreamPart::Activity(_) | StreamPart::Generated(_) => unreachable!(),
             });
         }
         let (answer, usage) = stream.finish().unwrap();

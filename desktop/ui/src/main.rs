@@ -12,6 +12,7 @@ mod desk;
 mod panels;
 mod updates;
 mod general;
+mod tools;
 
 #[wasm_bindgen]
 extern "C" {
@@ -89,6 +90,9 @@ struct Ui {
     dots: Sig<bool>,
     wide: Sig<bool>,
     pending: Sig<bool>,
+    approval:Sig<Option<Activity>>,
+    board_action:Sig<Option<(String,BoardAction)>>,
+    schedule:Sig<Option<(String,i64,Option<String>)>>,
 }
 impl Ui {
     fn set_page(self, mut page: Page) {
@@ -262,7 +266,7 @@ fn App() -> impl IntoView {
         scene: sig(),
         dots: sig(),
         wide,
-        pending: sig(),
+        pending: sig(),approval:sig(),board_action:sig(),schedule:sig(),
     };
     provide_context(u);
     let Ui {
@@ -332,6 +336,7 @@ fn App() -> impl IntoView {
        <panels::Settings/>
        <panels::Extra/>
        </main>
+       <tools::Approval/>
        <footer><span>"AI Mate"</span><div class="glass">
        <button title="Настройки модели" class:lit=move||options.with(|o|!o.active.name.is_empty()) on:click=move |_|u.ai_settings()><i>""</i>"ИИ"</button>
        <button title="Включить или отключить компаньона" class:lit=move||scene.with(|s|s.visible) on:click=move |_|u.toggle_actor.update(|n|*n+=1)><i>""</i>"Персонаж"</button>

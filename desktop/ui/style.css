@@ -248,6 +248,7 @@ body{background:#10101c;isolation:isolate}
 }
 .wall:after{content:"";position:absolute;inset:0;background:linear-gradient(136deg,#ff856b,#b85ad0 36%,#6746bf 62%,#369ec1);mix-blend-mode:multiply}
 .wall:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 30% 5%,#af557d66,transparent 58%),radial-gradient(ellipse at 80% 90%,#5951d167,transparent 60%)}
+.pool.paused b{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.pool b{animation-play-state:paused}}
 #wall-photo{width:100%;height:100%;object-fit:cover;filter:brightness(.46)}
 body:has(#wall-photo:not([hidden])) .wall{display:none}
@@ -636,11 +637,15 @@ footer>.glass{background:#24252c9e;border-color:#ffffff32;padding:2px;gap:2px}
 footer>.glass button{font-size:13px;font-weight:600;color:#ffffff80;padding:3px 11px;transition:background .22s,color .22s}
 footer>.glass button.lit{background:#ffffff26;box-shadow:inset 0 1px #ffffff18;color:#fafaff;text-shadow:0 0 10px #ffffff45}
 .sent-files{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:20px 0 8px auto;max-width:90%}
-.sent-files img{width:80px;height:80px;object-fit:cover;border-radius:12px;background:#ffffff0b}
+.sent-files img,.reply img{width:80px;height:80px;object-fit:cover;border-radius:12px;background:#ffffff0b}
+.reply img{cursor:zoom-in;vertical-align:middle}
+.reply img[data-photo]{cursor:pointer;width:auto;max-width:100%;height:auto;min-width:110px;min-height:40px;padding:8px;font-size:14px}
+.reply img[data-photo]::before{content:"Загрузить фото · "}
 .sent-files span{padding:10px 14px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:14px;background:#ffffff12}
 .sent-files i{margin-right:8px}
+.reply .sent-files{justify-content:flex-start;margin:8px 0}
 .sent-files+.question{margin-top:0}
-.thread .question.glass{background:#19417c;color:#f8faff;border:0;border-radius:24px;padding:12px 18px;font-size:15px;line-height:1.55}
+.thread .question.glass{background:#19417c;backdrop-filter:none;color:#f8faff;border:0;border-radius:24px;padding:12px 18px;font-size:15px;line-height:1.55}
 .thread .question button{opacity:.52}
 .thread .question:hover button{opacity:1}
 

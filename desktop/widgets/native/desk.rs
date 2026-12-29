@@ -158,6 +158,7 @@ fn valid(d: &Data, i: usize, r: [i32; 4]) -> bool {
 }
 #[derive(Clone, Copy)]
 struct Board {
+    schedule_ack:Sig<Option<String>>,
     data: Sig<Data>,
     catalog: Sig<Catalog>,
     feed: Sig<[String; BUILTINS.len()]>,
@@ -209,14 +210,11 @@ impl Board {
             while self.dirty.get_untracked() {
                 self.dirty.set(false);
                 let board = Some(self.data.get_untracked());
-                if let Err(e) = work::<bool>(Input {
-                    board,
-                    ..op("desk")
-                })
-                .await
-                {
-                    notify(e)
-                }
+                let mut ack=None;
+                self.schedule_ack.update(|id|ack=id.take());
+                let saved=work::<bool>(Input {board,..op("desk")}).await;
+                if let Some(id)=ack{tools::decide(id,saved.is_ok())}
+                if let Err(e)=saved {notify(e)}
             }
             self.saving.set(false)
         })
@@ -403,6 +401,7 @@ pub fn Desktop() -> impl IntoView {
     let u = ui();
     let tab = u.tab;
     let b = Board {
+        schedule_ack:sig(),
         data: sig(),
         catalog: sig(),
         feed: sig(),
@@ -421,6 +420,24 @@ pub fn Desktop() -> impl IntoView {
     };
     let data = b.data;
     let loaded = sig::<bool>();
+    Effect::new(move|_|{
+        if let Some((id,cmd))=u.board_action.get(){
+            u.board_action.set(None);
+            let mut next=data.get_untracked();
+            if !loaded.get_untracked() || !next.apply_action(cmd){tools::decide(id,false);return}
+            b.schedule_ack.set(Some(id));
+            data.set(next);
+            b.save();
+        }
+        if let Some((id,at,label))=u.schedule.get(){
+            u.schedule.set(None);
+            if !loaded.get_untracked(){tools::decide(id,false);return}
+            b.schedule_ack.set(Some(id));
+            b.change(|d|if let Some(text)=label{
+                d.alarms.push((at,text));d.daily.push(false);d.off.push(false);
+            }else{d.timers.push(at)});
+        }
+    });
     let edit = sig::<bool>();
     let catalog = sig::<bool>();
     let windows = RwSignal::new(true);

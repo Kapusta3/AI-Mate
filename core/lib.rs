@@ -1,4 +1,7 @@
 //! Shared services used by the desktop client and its --core process.
+pub mod activity;
+pub mod tools;
+mod routing;
 pub mod autostart;
 pub mod avatar;
 mod codex_session;

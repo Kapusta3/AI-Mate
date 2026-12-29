@@ -399,6 +399,9 @@ impl AfterReply<'_> {
     }
 }
 
+pub fn tool_recall(query:&str)->Result<String>{
+    access(|m,_|Ok(m.context(query)))
+}
 pub fn prepare<'a>(
     instruction: &mut String,
     history: bool,
