@@ -36,10 +36,12 @@ const QUERIES: &[(&str, &str)] = &[
     ("Как зовут моего попугая?", "нет данных"),
 ];
 
-fn ask(target: &Target, query: &str, memory: String) -> String {
+fn ask(target: &Target, query: &str, graph: &Memory) -> (String, String) {
+    let mut instruction = crate::DEFAULT_INSTRUCTION.replace("{name}", "Альма");
+    let (memory, _) = graph.prepare(&mut instruction, true, query, true);
     let request = Request::Converse {
-        memory,
-        instruction: crate::DEFAULT_INSTRUCTION.replace("{name}", "Альма"),
+        memory: memory.clone(),
+        instruction,
         image: None,
         files: vec![],
         target: target.clone(),
@@ -63,7 +65,7 @@ fn ask(target: &Target, query: &str, memory: String) -> String {
     )
     .unwrap();
     match reply {
-        Reply::Answer { answer, .. } => answer,
+        Reply::Answer { answer, .. } => (memory, answer),
         other => panic!("{other:?}"),
     }
 }
@@ -121,8 +123,12 @@ fn codex_graph() {
         });
         db.save(&mut chat).unwrap();
         let turn = chat.turns.len();
+        let (_, AfterReply::Analyze { ticket, .. }) = prepare(&mut String::new(), true, text, true)
+        else {
+            panic!("Expected automatic analysis");
+        };
         let job = Job {
-            generation: ticket().unwrap(),
+            generation: ticket,
             target: target.clone(),
             chat: chat.id,
             turn,
@@ -201,6 +207,8 @@ fn profile_questions_include_standalone_interests_and_plans() {
         "Расскажи обо мне",
         "Какие факты ты знаешь обо мне?",
         "Что у тебя в памяти?",
+        "Что в графе памяти?",
+        "Что хранится в графе памяти?",
         "Что ты запомнила?",
     ] {
         let text = m.context(q);
@@ -216,8 +224,11 @@ fn profile_questions_include_standalone_interests_and_plans() {
     assert!(interests.contains("Астрономия") && !interests.contains("Тверь"));
     assert!(m.context("Какие у меня планы?").contains("Тверь"));
     assert!(m.context("Сколько будет два плюс два?").is_empty());
-    for q in ["Расскажи мне факты о физике", "Что ты помнишь о Риме?"]
-    {
+    for q in [
+        "Расскажи мне факты о физике",
+        "Что ты помнишь о Риме?",
+        "Как устроен граф памяти?",
+    ] {
         assert!(!m.context(q).contains("планирует командировку"));
     }
 }
@@ -265,8 +276,7 @@ fn codex_replay() {
     assert!(search::available());
     evaluate(fixture(), &target, &[true]);
     let q = "Какие факты ты знаешь обо мне?";
-    let context = profile_sample().context(q);
-    let answer = ask(&target, q, context.clone());
+    let (context, answer) = ask(&target, q, &profile_sample());
     println!(
         "PROFILE {}",
         json!({"q":q,"context":context,"answer":answer})
@@ -281,9 +291,8 @@ fn evaluate(mut graph: Memory, target: &Target, modes: &[bool]) {
         }
         for &enabled in modes {
             graph.data.settings.enabled = enabled;
-            let context = graph.context(q);
             let start = Instant::now();
-            let answer = ask(target, q, context.clone());
+            let (context, answer) = ask(target, q, &graph);
             println!(
                 "LIVE {}",
                 json!({"q":q,"expected":expected,"enabled":enabled,"context":context,"answer":answer,"ms":start.elapsed().as_millis()})

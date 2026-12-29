@@ -120,8 +120,8 @@
       const f = form("Настройки памяти",`
         <label><input type="checkbox" name="enabled"> Использовать в ответах</label>
         <small>Граф общий для всех чатов этого профиля Windows. Подходящие записи и связи передаются выбранному ИИ-провайдеру. Отключение истории также отключает чтение памяти.</small>
-        <label><input type="checkbox" name="capture"> Сохранять по команде «Запомни: …»</label>
-        <small>Только текст вашей команды после успешного ответа, без вложений. Запись работает независимо от чтения.</small>
+        <label><input type="checkbox" name="capture"> Сохранять по команде «Запомни …»</label>
+        <small>Напишите «Запомни, что я люблю кофе» или «Запомни: я люблю кофе». После успешного ответа клиент сохранит факт без вложений. Чтение и автоанализ настраиваются отдельно.</small>
         <label><input type="checkbox" name="semantic"> Поиск по смыслу на устройстве</label>
         <small>${state.vectors?"Navec · локальные векторы русских слов. Дополнительные запросы к ИИ не нужны.":"Модель Navec недоступна. Работает поиск по основам слов и связям."}</small>
         <label>Забывать через сколько дней<input type="number" min="0" max="3650" name="forget_days" required></label>
@@ -347,8 +347,8 @@
       reviewButton.hidden=!pending;reviewButton.textContent="Проверить · "+pending;
       $("#mem-progress").textContent=state.status || "";
       const enabled = s.enabled && root.dataset.history !== "false";
-      $("#mem-status").textContent = (enabled?"● В ответах":s.enabled?"История отключена":"Память в ответах выключена") +
-        (s.capture?" · Запись по команде":"");
+      $("#mem-status").textContent = (enabled?"● Чтение вкл.":s.enabled?"История выкл.":"Чтение выкл.") +
+        (s.capture?" · «Запомни» вкл.":" · «Запомни» выкл.");
     }
     function render() {
       const {nodes,settings} = state.data;

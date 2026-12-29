@@ -342,26 +342,145 @@ fn access<T>(op: impl FnOnce(&mut Memory, &Path) -> Result<T>) -> Result<T> {
     op(store.as_mut().unwrap(), &path)
 }
 
-pub fn context(query: &str) -> String {
-    access(|m, _| Ok(m.context(query))).unwrap_or_default()
-}
-pub fn capture(text: &str) -> Result<bool> {
-    let Some(body) = command_body(text) else {
-        return Ok(false);
-    };
-    access(|m, path| m.remember(path, body))
-}
 fn command_body(text: &str) -> Option<&str> {
-    let (prefix, body) = text.trim().split_once(':')?;
-    let body = body.trim();
-    (!body.is_empty()
-        && matches!(
-            prefix.trim().to_lowercase().as_str(),
-            "запомни" | "remember"
-        ))
-    .then_some(body)
+    static COMMAND: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let command = COMMAND.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)^(?:пожалуйста[,\s]+)?(?:запомни|remember)(?:\s*:\s*|(?:\s*[,—–-]\s*|\s+)(?:пожалуйста[,\s]+)?(?:(?:что|that)\s+)?)",
+        ).unwrap()
+    });
+    let text = text.trim();
+    let prefix = command.find(text)?;
+    let body = &text[prefix.end()..];
+    if !prefix.as_str().contains(':') {
+        if body.ends_with('?')
+            || matches!(body.to_lowercase().as_str(), "пожалуйста" | "что" | "that")
+        {
+            return None;
+        }
+    }
+    body.chars().any(char::is_alphanumeric).then_some(body)
+}
+
+// Decide what the app can do and tell the model from the same settings snapshot.
+// Only run the selected action once the reply and the chat have been saved.
+pub enum AfterReply<'a> {
+    None,
+    Notice(&'static str),
+    Capture(Uuid, &'a str),
+    Analyze { ticket: Uuid, command: bool },
+}
+
+impl AfterReply<'_> {
+    pub fn run(self, chat: &crate::Chat, target: crate::Target, history: bool) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Notice(message) => Some(message.into()),
+            Self::Analyze { ticket, command } => {
+                extraction::schedule(chat, target, history, ticket)
+                    .err()
+                    .or_else(|| {
+                        command.then(|| "«Запомни» выключено. Автоанализ работает отдельно.".into())
+                    })
+            }
+            Self::Capture(generation, body) => Some(
+                match access(|m, path| {
+                    if generation != m.generation {
+                        return Err("Граф или настройки изменились. Повторите команду.".into());
+                    }
+                    m.remember(path, body)
+                }) {
+                    Ok(true) => "Добавлено в память".into(),
+                    Ok(false) => "Такая запись уже есть в памяти".into(),
+                    Err(e) => format!("Память не сохранена. {e}"),
+                },
+            ),
+        }
+    }
+}
+
+pub fn prepare<'a>(
+    instruction: &mut String,
+    history: bool,
+    text: &'a str,
+    fresh: bool,
+) -> (String, AfterReply<'a>) {
+    access(|m, _| Ok(m.prepare(instruction, history, text, fresh))).unwrap_or_else(|_| {
+        instruction.push_str("\nГраф памяти сейчас недоступен. Чтение и запись невозможны.");
+        let action = if fresh && command_body(text).is_some() {
+            AfterReply::Notice("Не удалось открыть память")
+        } else {
+            AfterReply::None
+        };
+        (String::new(), action)
+    })
 }
 impl Memory {
+    fn prepare<'a>(
+        &self,
+        instruction: &mut String,
+        history: bool,
+        text: &'a str,
+        fresh: bool,
+    ) -> (String, AfterReply<'a>) {
+        use extraction::Mode;
+        let s = &self.data.settings;
+        instruction.push_str("\nТекущие настройки AI Mate. ");
+        instruction.push_str(if self.recovered {
+            "Открыта резервная копия графа. Чтение и запись для чата отключены."
+        } else if !s.enabled {
+            "Чтение графа отключено («Использовать в ответах»)."
+        } else if !history {
+            "Чтение графа приостановлено, так как выключено «Использовать историю для ответов»."
+        } else {
+            "Чтение графа включено."
+        });
+        instruction.push_str(if s.capture {
+            " Запись по команде «Запомни …» включена для новых сообщений."
+        } else {
+            " Запись по команде «Запомни …» выключена. При такой просьбе подскажи, где её включить."
+        });
+        instruction.push_str(match s.auto.mode {
+            Mode::Off => " Автоанализ выключен.",
+            Mode::Review => " Автоанализ может предложить факты после ответа. Для записи нужно подтверждение пользователя.",
+            Mode::Auto => " Автоанализ после ответа может сам добавить подходящие факты и связи. Сохранение не гарантировано.",
+        });
+        let context = if history && !text.is_empty() {
+            self.context(text)
+        } else {
+            String::new()
+        };
+        let command = command_body(text);
+        let action = if !fresh {
+            if command.is_some() {
+                instruction.push_str(" При редактировании или повторной отправке запись и автоанализ не запускаются.");
+            }
+            AfterReply::None
+        } else if let Some(body) = command.filter(|_| s.capture && !self.recovered) {
+            if body.chars().count() > 3000 {
+                instruction
+                    .push_str(" Команда превышает лимит в 3000 символов и не будет сохранена.");
+                AfterReply::Notice("Запись длиннее 3000 символов")
+            } else {
+                instruction.push_str(" Приложение распознало команду в текущем сообщении. После успешного ответа оно сохранит текст команды как факт без вложений и автоанализа. Кратко подтверди, что запрос принят. Итог записи покажет приложение.");
+                AfterReply::Capture(self.generation, body)
+            }
+        } else if s.auto.mode != Mode::Off && !self.recovered {
+            if command.is_some() {
+                instruction.push_str(" Сейчас пользователь просит запомнить факт. Объясни разницу между выключенной записью по команде и включённым автоанализом.");
+            }
+            AfterReply::Analyze {
+                ticket: self.generation,
+                command: command.is_some(),
+            }
+        } else if command.is_some() {
+            AfterReply::Notice("Запись по команде выключена в настройках памяти")
+        } else {
+            AfterReply::None
+        };
+        (context, action)
+    }
+
     fn remember(&mut self, path: &Path, body: &str) -> Result<bool> {
         if !self.data.settings.capture || self.recovered {
             return Ok(false);
@@ -511,6 +630,112 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn natural_commands_require_a_leading_word_and_a_fact() {
+        for text in [
+            "Запомни: я люблю кофе",
+            "Запомни я люблю кофе",
+            "Запомни, что я люблю кофе",
+            "ЗАПОМНИ, пожалуйста, что я люблю кофе",
+            "Пожалуйста, запомни — я люблю кофе",
+            "Remember that я люблю кофе",
+        ] {
+            assert_eq!(command_body(text), Some("я люблю кофе"), "{text}");
+        }
+        for text in [
+            "Запомни",
+            "Запомни:   ",
+            "Запомни...",
+            "Запомнишь мой адрес?",
+            "Запомнишь: факт",
+            "Не запомни это",
+            "Пример команды Запомни: тест",
+            "Remember when we met?",
+            "Запомни, что я люблю?",
+        ] {
+            assert_eq!(command_body(text), None, "{text}");
+        }
+        assert_eq!(
+            command_body("Запомни: что такое граф?"),
+            Some("что такое граф?")
+        );
+    }
+
+    #[test]
+    fn settings_explain_the_actual_write_path_without_exposing_data() {
+        let mut m = Memory::build(sample()).unwrap();
+        let command = "Запомни, что Саша любит кофе";
+        let mut prompt = String::new();
+        let (context, action) = m.prepare(&mut prompt, false, command, true);
+        assert!(context.is_empty() && !prompt.contains("Саша"));
+        assert!(prompt.contains("историю") && prompt.contains("выключена"));
+        assert!(matches!(action, AfterReply::Notice(_)));
+        m.data.settings.auto.mode = extraction::Mode::Auto;
+        prompt.clear();
+        let (context, action) = m.prepare(&mut prompt, true, command, true);
+        assert!(context.contains("Саша") && !prompt.contains("Саша"));
+        assert!(prompt.contains("Чтение графа включено") && prompt.contains("не гарантировано"));
+        assert!(matches!(action, AfterReply::Analyze { command: true, .. }));
+        m.data.settings.auto.mode = extraction::Mode::Review;
+        m.data.settings.capture = true;
+        m.data.settings.enabled = false;
+        prompt.clear();
+        let (context, action) = m.prepare(&mut prompt, true, command, true);
+        assert!(context.is_empty() && prompt.contains("Чтение графа отключено"));
+        assert!(
+            prompt.contains("подтверждение пользователя") && prompt.contains("распознало команду")
+        );
+        assert!(matches!(action, AfterReply::Capture(_, "Саша любит кофе")));
+        assert!(matches!(
+            m.prepare(&mut String::new(), true, command, false).1,
+            AfterReply::None
+        ));
+        assert!(matches!(
+            m.prepare(
+                &mut String::new(),
+                true,
+                &format!("Запомни {}", "я".repeat(3001)),
+                true
+            )
+            .1,
+            AfterReply::Notice(_)
+        ));
+    }
+
+    #[test]
+    fn command_facts_survive_reopening_and_answer_personal_questions() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let file = dir.join("memory.amemory");
+        let mut m = load(&file).unwrap();
+        m.data.settings.capture = true;
+        m.data.settings.enabled = true;
+        m.data.settings.semantic = false;
+        for text in [
+            "Запомни, что меня зовут Вера",
+            "Запомни я люблю кофе",
+            "Запомни: моего кота зовут Барсик",
+        ] {
+            let mut instruction = String::new();
+            let (_, action) = m.prepare(&mut instruction, true, text, true);
+            let AfterReply::Capture(_, body) = action else {
+                panic!("{instruction}")
+            };
+            assert!(m.remember(&file, body).unwrap());
+        }
+        let m = load(&file).unwrap();
+        for q in ["Как меня зовут?", "Какое моё имя?"] {
+            let facts = m.context(q);
+            assert!(
+                facts.contains("Вера") && !facts.contains("кофе") && !facts.contains("Барсик"),
+                "{facts}"
+            );
+        }
+        assert!(m.context("Что мне нравится?").contains("кофе"));
+        assert!(m.context("Что в графе памяти?").contains("Вера"));
+        assert!(m.context("Как устроен граф памяти?").is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn explicit_capture_is_opt_in_and_deduplicated() {
         assert_eq!(command_body("Запомни:   "), None);

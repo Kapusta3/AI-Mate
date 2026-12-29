@@ -1,2 +1,2 @@
-0.1.5
-Hotfix - repaired updater, animations and changed theme for sidebar
+0.2.0
+Reworked memory, debugged TTS and else.

@@ -214,6 +214,7 @@ impl Terms {
 #[derive(Clone, Copy, PartialEq)]
 enum Intent {
     General,
+    Name,
     Interests,
     Plans,
     Topic,
@@ -233,12 +234,28 @@ fn intent(query: &str) -> Intent {
         || phrase("про", "меня")
         || phrase("about", "me");
     let personal = about || contains(&["я", "меня", "мои", "моих", "мой", "мне", "моя", "my"]);
+    if (phrase("меня", "зовут") || phrase("зовут", "меня") || phrase("мое", "имя"))
+        && (query.contains('?') || contains(&["как", "какое", "помнишь", "напомни", "назови"]))
+    {
+        return Intent::Name;
+    }
     // Without a personal pronoun only accept complete recall questions.
     // "Что ты помнишь о Риме?" should still search for Rome.
     if matches!(
         words.as_slice(),
         ["что", "у", "тебя", "в", "памяти"]
             | ["что", "в", "памяти"]
+            | ["что", "в", "графе", "памяти"]
+            | ["что", "в", "твоем", "графе", "памяти"]
+            | ["что", "у", "тебя", "в", "графе", "памяти"]
+            | [
+                "что",
+                "хранится" | "записано" | "сохранено",
+                "в",
+                "графе",
+                "памяти"
+            ]
+            | ["покажи", "граф", "памяти"]
             | ["какие", "факты", "ты", "помнишь" | "запомнила" | "запомнил"]
             | ["что", "ты", "помнишь" | "запомнила" | "запомнил"]
     ) {
@@ -326,6 +343,41 @@ fn is_user(n: &Node) -> bool {
     )
 }
 
+fn matches_profile(intent: Intent, text: &str) -> bool {
+    let terms: &[&str] = match intent {
+        Intent::Name => &[
+            "имя",
+            "зовут",
+            "называй меня",
+            "называть меня",
+            "обращаться ко мне",
+        ],
+        Intent::Interests => &["интерес", "люби", "люблю", "увлек", "предпочит", "нравит"],
+        Intent::Plans => &["план", "собира", "хочет", "намер"],
+        Intent::General => return true,
+        Intent::Topic => return false,
+    };
+    let lower = text.to_lowercase();
+    terms.iter().any(|term| lower.contains(term))
+}
+
+fn matches_fact(intent: Intent, name: &str) -> bool {
+    if intent != Intent::Name {
+        return matches_profile(intent, name);
+    }
+    let lower = name.to_lowercase().replace('ё', "е");
+    [
+        "меня зовут",
+        "мое имя",
+        "имя пользователя",
+        "пользователя зовут",
+        "называй меня",
+        "называть меня",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
 pub(super) struct Search {
     nodes: Vec<(Terms, Terms, Terms)>,
     links: Vec<Terms>,
@@ -386,20 +438,9 @@ impl Search {
             }
             if intent != Intent::Topic && (is_user(node(a)) || is_user(node(b))) {
                 let (root, other) = if is_user(node(a)) { (a, b) } else { (b, a) };
-                let label = m.data.links[m.graph[edge]].label.to_lowercase();
-                let relevant = match intent {
-                    Intent::General => true,
-                    Intent::Interests => {
-                        node(other).kind == "interest"
-                            || ["интерес", "люби", "увлек", "предпочит", "нравит"]
-                                .iter()
-                                .any(|s| label.contains(s))
-                    }
-                    Intent::Plans => ["план", "собира", "хочет", "намер"]
-                        .iter()
-                        .any(|s| label.contains(s)),
-                    Intent::Topic => false,
-                };
+                let label = &m.data.links[m.graph[edge]].label;
+                let relevant = matches_profile(intent, label)
+                    || (intent == Intent::Interests && node(other).kind == "interest");
                 if relevant {
                     profile.insert(root, 2400);
                     profile.insert(other, 1900);
@@ -420,10 +461,12 @@ impl Search {
             }
             let (title, note, topics) = &self.nodes[m.graph[i]];
             let standalone = m.graph.neighbors_undirected(i).next().is_none();
-            if standalone
+            if intent == Intent::Name && is_user(n) {
+                profile.insert(i, 2400);
+            } else if standalone
                 && ((intent == Intent::General
-                    && (is_user(n)
-                        || matches!(n.kind.as_str(), "interest" | "fact" | "project" | "event")))
+                    && (is_user(n) || matches!(n.kind.as_str(), "interest" | "project" | "event")))
+                    || (n.kind == "fact" && matches_fact(intent, &n.name))
                     || (intent == Intent::Interests && n.kind == "interest"))
             {
                 profile.insert(i, 1950);

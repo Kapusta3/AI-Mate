@@ -349,15 +349,16 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
     let general=general::read(&db);
     if general.block_files && !previews.is_empty(){return Err("Вложения отключены".into())}
     let context=if general.no_context {vec![]}else{c.context(&target.profile, cut.filter(|&n| n < c.turns.len()))};
-    let instruction=instruction(db)?;
-    let auto_memory = if cut.is_none() && input.arg != "fallback" {
-        memory::extraction::ticket()
-    } else {
-        None
-    };
+    let mut instruction = instruction(db)?;
+    let (memory, after_reply) = memory::prepare(
+        &mut instruction,
+        !general.no_context,
+        &original,
+        cut.is_none() && input.arg != "fallback",
+    );
     let start = Instant::now();
     let (answer, usage, reasoning) = exchange::ask(protocol::Request::Converse {
-        memory: if general.no_context { String::new() } else { memory::context(&original) },
+        memory,
         target: target.clone(),
         chat: id,
         text: text.clone(),
@@ -398,20 +399,12 @@ fn converse(db: &Store, target: Target, input: Input, deltas: tauri::ipc::Channe
         ..Default::default()
     });
     db.save(&mut c).map_err(err)?;
-    let analysis_error = auto_memory.and_then(|ticket| {
-        memory::extraction::schedule(&c, target, !general.no_context, ticket).err()
-    });
+    let memory_notice = after_reply.run(&c, target, !general.no_context);
     if db.smile().unwrap_or(false) {
         workspace::smile_after_reply();
     }
     let mut result = page(db, c)?;
-    if cut.is_none() && input.arg != "fallback" {
-        result.memory_notice = match memory::capture(&original) {
-            Ok(true) => Some("Добавлено в память".into()),
-            Ok(false) => analysis_error,
-            Err(e) => Some(format!("Память не сохранена. {e}")),
-        };
-    }
+    result.memory_notice = memory_notice;
     Ok(result)
 }
 #[tauri::command]

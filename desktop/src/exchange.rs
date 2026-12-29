@@ -88,7 +88,8 @@ pub fn prepare(target:Target){
     if target.profile.codex{
         std::thread::spawn(move||{
             if let Ok(db)=Store::open(){
-                if let Ok(instruction)=super::instruction(&db){
+                if let Ok(mut instruction)=super::instruction(&db){
+                    memory::prepare(&mut instruction, !general::read(&db).no_context, "", false);
                     let _=request(Request::Prepare{target,instruction}, |_| {});
                 }
             }
