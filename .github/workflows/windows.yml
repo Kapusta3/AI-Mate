@@ -24,12 +24,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (Get-Content version.txt -Raw).Trim()
-          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          . ./tools/update/version-format.ps1
+          $v = (Read-MateRelease "$PWD/version.txt").Version
           $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
           if ($LASTEXITCODE) { throw 'Cannot list releases' }
           foreach ($tag in $tags) {
-            if ($tag -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$v) { return }
+            if ($tag -match '^v(.+)$' -and (Test-MateVersion $Matches[1]) -and (Compare-MateVersion $Matches[1] $v) -ge 0) { return }
           }
           "tag=v$v" >> $env:GITHUB_OUTPUT
       - name: Sign release

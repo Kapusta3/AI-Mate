@@ -252,8 +252,16 @@ async fn open_chat(id: i64) -> Result<Page> {
 fn personality(db: &Store) -> Result<(String, String)> {
     let (name, template) = db.companion().map_err(err)?
         .unwrap_or_else(|| ("Альма".into(), DEFAULT_INSTRUCTION.into()));
-    let template = name_template(&template, &name);
+    let template = companion_template(&template, &name);
     Ok((name, template))
+}
+
+fn companion_template(text: &str, name: &str) -> String {
+    let template = name_template(text, name);
+    if template.replace("\r\n", "\n").trim() == "Тебя зовут {name}.\nОтвечай на языке пользователя. Только текст, без инструментов и файлов." {
+        return DEFAULT_INSTRUCTION.into();
+    }
+    template
 }
 
 fn name_template(text: &str, name: &str) -> String {
@@ -283,6 +291,8 @@ fn instruction(db: &Store) -> Result<String> {
 
 #[test]
 fn personality_uses_name_tokens() {
+    assert_eq!(companion_template("Тебя зовут Луна.\r\nОтвечай на языке пользователя. Только текст, без инструментов и файлов.", "Луна"), DEFAULT_INSTRUCTION);
+    assert_eq!(companion_template("Говори кратко.", "Луна"), "Говори кратко.");
     assert_eq!(name_template("Альма, {name}, Альманах", "Альма"), "{name}, {name}, Альманах");
     assert_eq!(name_template("{name}", "name"), "{name}");
 }

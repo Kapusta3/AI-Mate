@@ -11,5 +11,15 @@
 *.key
 *.pem
 
+version.txt
+
+/docs/*.md
 /desktop/widgets/custom/
-/voices/
+# Only the shared set belongs in releases. Keep new imports local by default.
+/voices/*
+!/voices/F[1-5].json
+!/voices/M[1-5].json
+!/voices/mita.json
+!/voices/sleepy_mita.json
+!/voices/P12.json
+!/voices/LICENSE

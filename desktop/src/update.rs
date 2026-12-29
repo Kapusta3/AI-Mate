@@ -13,14 +13,14 @@ fn update_dir() -> Option<std::path::PathBuf> {
     (cfg!(windows)
         && std::env::var_os("AI_MATE_PROJECT").is_none()
         && !dir.join("disable-updates").exists()
-        && ["update.ps1", "channel.json", "public.xml"]
+        && ["update.ps1", "version-format.ps1", "channel.json", "public.xml"]
             .iter()
             .all(|f| dir.join(f).is_file()))
     .then_some(dir)
 }
 
 fn can_check(status: &str) -> bool {
-    matches!(status, "" | "CURRENT" | "ERROR" | "EDITOR")
+    matches!(status, "" | "CURRENT" | "ERROR")
 }
 
 #[tauri::command]
@@ -43,21 +43,26 @@ fn updates(input: Input, app: tauri::AppHandle) -> Result<(String, bool, String)
             }
         }
         "install" => {
-            if let Some(mut pipe) = state.install.take() {
+            if state.status.starts_with("READY ") && state.install.is_some() {
                 state.status = "PREPARE".into();
                 std::thread::spawn(move || {
                     use std::io::Write;
-                    #[cfg(windows)]
-                    if avatar::poll(None, false).is_ok_and(|s| s.editor_open)
-                        || avatar::close_overlay().is_err()
-                    {
-                        // Keep the verified package ready while the editor is in use.
-                        let mut state = UPDATER.lock().unwrap();
-                        state.install = Some(pipe);
-                        state.status = "READY EDITOR".into();
+                    let result = avatar::prepare_update();
+                    let mut state = UPDATER.lock().unwrap();
+                    if state.status != "PREPARE" {
                         return;
                     }
-                    let _ = writeln!(pipe, "INSTALL");
+                    match result {
+                        Ok(false) => state.status = "READY EDITOR".into(),
+                        Err(e) => state.status = format!("READY OVERLAY {e}"),
+                        Ok(true) => {
+                            if let Some(pipe) = &mut state.install {
+                                if writeln!(pipe, "INSTALL").is_err() {
+                                    state.status = "ERROR".into();
+                                }
+                            }
+                        }
+                    }
                 });
             }
         }
@@ -120,10 +125,9 @@ fn run_updater(dir: std::path::PathBuf, app: tauri::AppHandle) -> Option<&'stati
                 return Some("PREPARE");
             }
             "CURRENT" => result = Some("CURRENT"),
-            "EDITOR" => result = Some("EDITOR"),
             _ => {
                 let mut state = UPDATER.lock().ok()?;
-                if line.starts_with("READY ") {
+                if line.starts_with("READY ") && state.install.is_none() {
                     state.install = child.stdin.take();
                 }
                 state.status = line;

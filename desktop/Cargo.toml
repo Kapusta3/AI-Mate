@@ -1,6 +1,6 @@
 [package]
 name = "mate-desktop"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 
 [lib]
@@ -23,6 +23,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 rodio = { version = "0.21", default-features = false, features = ["playback"] }
 rand_distr = "0.5"
 unicode-normalization = "0.1"
+unicode-segmentation = "1"
 sha2 = "0.10"
 regex = "1"
 anyhow = "1"

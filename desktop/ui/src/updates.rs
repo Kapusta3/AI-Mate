@@ -90,10 +90,13 @@ impl Updates {
             "DOWNLOAD" => format!("Скачиваем версию {version} · {}", self.amount()),
             "VERIFY" => format!("Проверяем и распаковываем {version}…"),
             "READY" if version == "EDITOR" => "Закройте редактор VRM и повторите установку".into(),
+            "READY" if version == "OVERLAY" => self.data.with(|d| {
+                let reason = d.2.strip_prefix("READY OVERLAY ").unwrap_or("Оверлей ещё работает");
+                format!("{reason}. Повторите установку. Архив сохранён.")
+            }),
             "READY" => format!("Версия {version} готова к установке"),
             "PREPARE" => "Готовимся к перезапуску…".into(),
             "CURRENT" => "Установлена последняя версия".into(),
-            "EDITOR" => "Закройте редактор VRM и повторите проверку".into(),
             "ERROR" => "Не удалось обновить приложение. Повторите попытку.".into(),
             "DISABLED" => "В этой сборке обновления отключены".into(),
             _ => "Обновления".into(),
@@ -106,7 +109,7 @@ pub fn UpdateCard() -> impl IntoView {
     let u = ui();
     let a = u.updates;
     let phase = Memo::new(move |_| {
-        if a.data.with(|d| d.2 == "READY EDITOR") {
+        if a.data.with(|d| d.2 == "READY EDITOR" || d.2.starts_with("READY OVERLAY")) {
             "EDITOR".into()
         } else {
             a.phase()

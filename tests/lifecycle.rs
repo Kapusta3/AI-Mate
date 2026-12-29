@@ -101,6 +101,27 @@ fn relaunch(launch: &mut Command, original: HWND) {
 }
 
 #[test]
+#[ignore = "requires an isolated AI_MATE_PROJECT containing the built engine"]
+fn overlay_installation() {
+    use ai_mate_core::avatar;
+    let dir = std::path::PathBuf::from(std::env::var_os("AI_MATE_PROJECT").unwrap());
+    assert!(dir.join("update-test-only").is_file());
+    assert!(dir.join("scene.json").is_file());
+    let mut engine = Command::new(dir.join("ai-mate.exe"))
+        .arg("--project").arg(&dir).spawn().unwrap();
+    let result = std::panic::catch_unwind(|| {
+        wait("overlay API", || avatar::poll(None, false).is_ok());
+        assert!(avatar::prepare_update().unwrap());
+        wait("overlay exit", || !dir.join(".ai-mate-session.json").exists());
+        assert!(avatar::prepare_update().unwrap());
+    });
+    if result.is_err() { let _ = engine.kill(); }
+    let status = engine.wait().unwrap();
+    result.unwrap();
+    assert!(status.success());
+}
+
+#[test]
 #[ignore = "opens a private Windows client and overlay using a local engine build"]
 fn lifecycle() {
     let engine = Path::new("../VRM-editor/target/release/ai-mate.exe");

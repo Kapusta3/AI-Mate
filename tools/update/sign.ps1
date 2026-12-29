@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$version = (Get-Content version.txt -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$' -or
-    (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version -ne $version -or
+. "$PSScriptRoot/version-format.ps1"
+$version = (Read-MateRelease "$PSScriptRoot/../../version.txt").Version
+if ((Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version -cne $version -or
     !(Select-String -Path desktop/Cargo.toml -SimpleMatch -Pattern "version = `"$version`"" -Quiet)) {
     throw 'Check desktop version'
 }

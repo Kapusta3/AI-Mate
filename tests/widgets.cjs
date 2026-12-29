@@ -15,7 +15,10 @@ function fixtures(source) {
       if(["drag","size"].includes(input.op)) (window.windowActions??=[]).push(input.op);
       return;
     }
-    if(cmd==="updates")return ["0.1.1",false,"IDLE"];
+    if(cmd==="updates"){
+      (window.updateActions??=[]).push(input.op);
+      return ["0.1.4",false,window.updatePhase||"IDLE"];
+    }
     if(cmd==="models")return input.config.codex
       ? [["gpt-test",["low","medium","high","xhigh","max"]],["gpt-other",["none","low","medium"]]]
       : [[input.config.model,[]]];
@@ -41,7 +44,7 @@ function fixtures(source) {
     if(cmd==="background")return [];
     switch(input?.op){
       case "voice_installed":return true;
-      case "voice_list":return ["sleepy_mita.json","Луна.2.JSON"];
+      case "voice_list":return ["mita.json","sleepy_mita.json","Луна.2.JSON"];
       case "system":return window.sample||{cpu:17,ram:82,gpu:21,temp:64};
       case "rename":
         return chats=chats.map(([id,name,...meta])=>[id,id===input.id?input.text:name,...meta]);
@@ -91,7 +94,7 @@ function fixtures(source) {
 (async()=>{
   const browser=await chromium.launch({channel:"msedge",headless:true});
   try {
-    const context=await browser.newContext({viewport:{width:1152,height:752}});
+    const context=await browser.newContext({viewport:{width:1152,height:752},reducedMotion:"no-preference"});
     const page=await context.newPage();
     const errors=[];
     page.on("pageerror",error=>{console.error(error.message);errors.push(error.message)});
@@ -126,6 +129,7 @@ function fixtures(source) {
     assert.equal(await region(".chat .composer"),"no-drag");
     await page.mouse.dblclick(100,50);
     await page.locator('.rail [title="История"]').click();
+    assert.match(await page.locator(".drawer").evaluate(el=>getComputedStyle(el).transitionProperty),/translate/);
     assert.equal(await region(".drawer .list"),"no-drag");
     assert.equal(await region(".drawer button"),"no-drag");
     await page.locator(".compose-line textarea").click();
@@ -224,8 +228,27 @@ function fixtures(source) {
     await page.locator(".category").filter({hasText:"Голос и озвучка"}).click();
     const voices=page.locator("#voice select");
     await voices.locator('option[value="custom:sleepy_mita.json"]').waitFor({state:"attached"});
-    assert.deepEqual(await voices.locator('option[value^="custom:"]').allTextContents(),["sleepy_mita","Луна.2"]);
+    assert.deepEqual(await voices.locator('option[value^="custom:"]').allTextContents(),["mita","sleepy_mita","Луна.2"]);
     await page.locator(".category").filter({hasText:"Общее"}).click();
+    const activeSubnav=page.locator(".subnav:not([hidden]) .here");
+    await activeSubnav.waitFor();
+    const markerCentered=el=>{
+      const marker=getComputedStyle(el.parentElement,"::after");
+      const center=new DOMMatrix(marker.transform).m42;
+      return parseFloat(marker.width)>=2 && parseFloat(marker.height)>10 &&
+        Math.abs(center-el.offsetTop-el.offsetHeight/2)<1;
+    };
+    assert.ok(await activeSubnav.evaluate(markerCentered));
+    await page.locator('[data-jump="discord"]').click();
+    await page.locator('[data-jump="discord"].here').waitFor();
+    await activeSubnav.evaluate(el=>Promise.all(el.parentElement.getAnimations({subtree:true}).map(a=>a.finished)));
+    assert.ok(await activeSubnav.evaluate(markerCentered));
+    await page.emulateMedia({reducedMotion:"reduce"});
+    assert.equal(await activeSubnav.evaluate(el=>getComputedStyle(el.parentElement,"::after").transitionDuration),"0s");
+    await page.locator('[data-jump="language"]').click();
+    await page.locator('[data-jump="language"].here').waitFor();
+    assert.ok(await activeSubnav.evaluate(markerCentered));
+    await page.emulateMedia({reducedMotion:"no-preference"});
     const save=page.locator("#save-preferences");
     assert.equal(await save.isVisible(),false);
     const toggle=page.locator("#language input");
@@ -372,6 +395,20 @@ function fixtures(source) {
     await page.locator(".pin-tabs button").first().click();
     await page.locator('[data-pin="13"]').click();
     await page.locator('[data-pin="13"][aria-pressed=true]').waitFor();
+    await page.locator('footer [title="Обновления"]').click();
+    const update=page.locator(".update-card");
+    const action=update.locator("button.primary");
+    for (const [phase,description] of [
+      ["READY 0.1.4-Hotfix","0.1.4-Hotfix"],
+      ["READY EDITOR","Закройте редактор VRM"],
+      ["READY OVERLAY","Оверлей ещё работает"],
+    ]) {
+      await page.evaluate(value=>window.updatePhase=value,phase);
+      await action.click();
+      await update.getByText(description,{exact:false}).waitFor();
+      assert.equal(await action.innerText(),"Установить и перезапустить");
+    }
+    assert.deepEqual(await page.evaluate(()=>window.updateActions.slice(-3)),["check","install","install"]);
     assert.deepEqual(errors,[]);
     console.log("Chat streaming, settings and widgets passed");
   } finally {await browser.close()}

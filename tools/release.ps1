@@ -37,17 +37,25 @@ try {
     }
 
     & "$PSScriptRoot\version.ps1"
-    $next = (Get-Content -LiteralPath 'version.txt' -Raw -Encoding UTF8).Trim()
+    . "$PSScriptRoot\update\version-format.ps1"
+    $release = Read-MateRelease "$PSScriptRoot\..\version.txt"
+    $next = $release.Version
     $tags = Invoke-ReleaseGit ls-remote --tags --refs origin 'refs/tags/v*'
     foreach ($tag in $tags) {
-        if ($tag -match 'refs/tags/v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$next) {
+        if ($tag -match 'refs/tags/v(.+)$' -and (Test-MateVersion $Matches[1]) -and (Compare-MateVersion $Matches[1] $next) -ge 0) {
             throw "Версия $next уже выпущена или устарела. Укажите номер выше $($Matches[1]) в version.txt."
         }
     }
 
     Invoke-ReleaseGit add -A
     if (Invoke-ReleaseGit diff --cached --name-only) {
-        Invoke-ReleaseGit commit -m "Release AI Mate v$next"
+        $messageFile = Join-Path $gitDir "mate-$([guid]::NewGuid()).txt"
+        try {
+            [IO.File]::WriteAllText($messageFile, $release.Message, [Text.UTF8Encoding]::new($false))
+            Invoke-ReleaseGit commit -F $messageFile
+        } finally {
+            Remove-Item -LiteralPath $messageFile -ErrorAction SilentlyContinue
+        }
     } elseif ($remote -eq $head) {
         throw 'Нет изменений для отправки. Проверьте сборку в GitHub Actions или измените version.txt.'
     }

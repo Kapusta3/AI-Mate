@@ -411,6 +411,15 @@ impl Engine for Supertonic {
 }
 
 #[test]
+fn shared_voice_styles_are_valid() -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../voices");
+    for name in ["mita.json", "sleepy_mita.json", "P12.json"] {
+        custom_style(&dir.join(name)).with_context(|| name)?;
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "Requires installed Supertonic 3"]
 fn custom_voice_audio() -> Result<()> {
     let name = format!("Проверка-{}.json", uuid::Uuid::new_v4());

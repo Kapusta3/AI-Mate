@@ -80,10 +80,15 @@ const mount = new MutationObserver(() => {
   function highlight(){
     if(settings.hidden)return;
     const buttons=[...side.querySelectorAll(".subnav:not([hidden]) button")];
-    const current=buttons.filter(btn=>byId(btn.dataset.jump).getBoundingClientRect().top<=175).at(-1)||buttons[0];
+    if(!buttons.length)return;
     const bottom=settings.scrollHeight-settings.scrollTop-settings.clientHeight<2 && settings.scrollTop>1;
-    for(const button of buttons)button.classList.toggle("here",button===(bottom?buttons.at(-1):current));
+    const current=bottom?buttons.at(-1):buttons.findLast(btn=>byId(btn.dataset.jump).getBoundingClientRect().top<=175)||buttons[0];
+    for(const button of buttons)button.classList.toggle("here",button===current);
+    const center=current.offsetTop+current.offsetHeight/2;
+    current.parentElement.style.setProperty("--marker-y",center+"px");
   }
+  const subnavSize=new ResizeObserver(highlight);
+  side.querySelectorAll("[data-jump]").forEach(button=>subnavSize.observe(button));
   settings.addEventListener("scroll",highlight,{passive:true});
   side.addEventListener("click",event=>{
     const item=event.target.closest("[data-jump]");

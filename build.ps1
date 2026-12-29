@@ -33,18 +33,18 @@ try {
     & "$editor\build-windows.ps1" -PackageDirectory $engine
     Copy-Item -LiteralPath "$PSScriptRoot\version.txt" -Destination $package
     if ($release -and $env:GITHUB_REPOSITORY) {
-        Copy-Item "$PSScriptRoot\tools\update\update.ps1","$PSScriptRoot\tools\update\public.xml" -Destination $package
+        Copy-Item "$PSScriptRoot\tools\update\update.ps1","$PSScriptRoot\tools\update\version-format.ps1","$PSScriptRoot\tools\update\public.xml" -Destination $package
         @{repository=$env:GITHUB_REPOSITORY} | ConvertTo-Json | Set-Content "$package\channel.json" -Encoding ascii
     }
     New-Item -ItemType Directory -Path "$package\assets" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse
     New-Item -ItemType Directory -Force -Path "$package\voices" | Out-Null
-    if (!$env:GITHUB_REPOSITORY -and (Test-Path -LiteralPath "$PSScriptRoot\voices")) {
-        Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
-            Copy-Item -Destination "$package\voices"
-        $voiceLicense = Join-Path $env:LOCALAPPDATA 'AI Mate\tts\supertonic-3\LICENSE'
-        if (Test-Path -LiteralPath $voiceLicense) {
-            Copy-Item -LiteralPath $voiceLicense -Destination "$package\voices\LICENSE"
+    Copy-Item -LiteralPath "$PSScriptRoot\voices\LICENSE" -Destination "$package\voices"
+    Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
+        Copy-Item -Destination "$package\voices"
+    foreach ($voice in 'mita.json','sleepy_mita.json','P12.json') {
+        if (!(Test-Path -LiteralPath "$package\voices\$voice" -PathType Leaf)) {
+            throw "Missing shared voice: $voice"
         }
     }
     # Keep the source tree usable without shipping build caches, credentials or test profiles.

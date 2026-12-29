@@ -283,7 +283,7 @@ impl App {
             self.events.pop_front();
         }
     }
-    fn api_call(&mut self, req: &Value) -> Result<Value> {
+    fn api_call(&mut self, req: &Value, ctx: &egui::Context) -> Result<Value> {
         let p = &req["params"];
         let id = p["id"].as_str().unwrap_or("");
         let method = req["method"].as_str().context("method")?;
@@ -292,6 +292,7 @@ impl App {
             "info" => Ok(
                 json!({
                     "api":1, "version":env!("CARGO_PKG_VERSION"),
+                    "editorOpen":self.editor.open,
                     "ready":self.runtime.ready(), "revision":self.project.revision,
                     "uptime":self.started.elapsed().as_secs_f32(),
                     "errors":self.runtime.errors,
@@ -457,6 +458,14 @@ impl App {
             "tray.open" => {
                 windows::open_tray(self.hwnd);
                 Ok(Value::Null)
+            }
+            "overlay.closeForUpdate" => {
+                // Check and close on the UI thread, without closing an editing session.
+                if self.editor.open {
+                    return Ok(json!("editor"));
+                }
+                self.action(5, ctx)?;
+                Ok(json!("closing"))
             }
             "editor.open" => {
                 self.editor.open = true;
@@ -669,7 +678,7 @@ impl eframe::App for App {
             let Some(call) = self.api.as_ref().and_then(|h| h.calls.try_recv().ok()) else {
                 break;
             };
-            let result = match self.api_call(&call.req) {
+            let result = match self.api_call(&call.req, ctx) {
                 Ok(v) => json!({"result":v}),
                 Err(e) => json!({"error":e.to_string()}),
             };

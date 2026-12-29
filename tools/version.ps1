@@ -1,10 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$version = [IO.File]::ReadAllText("$root/version.txt").Trim()
-if ($version -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$' -or
-    ($version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
-    throw 'Invalid version.txt. Expected X.Y.Z, e.g. 0.1.3 (each number 0-65535).'
-}
+. "$PSScriptRoot/update/version-format.ps1"
+$version = (Read-MateRelease "$root/version.txt").Version
+$quotedVersion = '\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?=")'
 
 # Change only the application packages, never dependencies with the same version.
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
@@ -22,12 +20,12 @@ function Set-VersionField($file, $pattern, $value, $count = 1) {
 $packages = @{ 'desktop' = 'mate-desktop'; 'desktop/ui' = 'mate-ui'; 'VRM-editor' = 'ai-mate' }
 foreach ($dir in $packages.Keys) {
     $name = $packages[$dir]
-    $field = '(?m)(^name = "' + $name + '"\r?\nversion = ")\d+\.\d+\.\d+(?=")'
+    $field = '(?m)(^name = "' + $name + '"\r?\nversion = ")' + $quotedVersion
     Set-VersionField "$dir/Cargo.toml" $field $version
     Set-VersionField "$dir/Cargo.lock" $field $version
 }
-Set-VersionField 'desktop/tauri.conf.json' '(?m)(^\s*"version"\s*:\s*")\d+\.\d+\.\d+(?=")' $version
-Set-VersionField 'VRM-editor/windows.rc' '(?m)(^(?:FILE|PRODUCT)VERSION +)\d+,\d+,\d+,\d+' ($version.Replace('.', ',') + ',0') 2
-Set-VersionField 'VRM-editor/windows.rc' '(VALUE "(?:File|Product)Version", ")\d+\.\d+\.\d+(?=")' $version 2
+Set-VersionField 'desktop/tauri.conf.json' ('(?m)(^\s*"version"\s*:\s*")' + $quotedVersion) $version
+Set-VersionField 'VRM-editor/windows.rc' '(?m)(^(?:FILE|PRODUCT)VERSION +)\d+,\d+,\d+,\d+' ($version.Split('-')[0].Replace('.', ',') + ',0') 2
+Set-VersionField 'VRM-editor/windows.rc' ('(VALUE "(?:File|Product)Version", ")' + $quotedVersion) $version 2
 foreach ($path in $changes.Keys) { [IO.File]::WriteAllText($path, $changes[$path], $utf8) }
 Write-Host "AI Mate $version"

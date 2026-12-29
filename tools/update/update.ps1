@@ -1,11 +1,14 @@
-param([int]$ParentId, [version]$Current, [switch]$Autostart)
+param([int]$ParentId, [string]$Current, [switch]$Autostart)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. "$root\version-format.ps1"
 $channel = Get-Content -Raw -LiteralPath "$root\channel.json" | ConvertFrom-Json
 $repo = $channel.repository
 if ($repo -notmatch '^[\w-]+/[\w.-]+$') { return }
-$stage = Join-Path (Split-Path $root) ('.mate-' + [guid]::NewGuid().ToString('N'))
-$backup = "$stage.previous"
+$cache = Join-Path $root '.updates'
+$id = [guid]::NewGuid().ToString('N')
+$stage = Join-Path $cache $id
+$backup = Join-Path (Split-Path $root) ".mate-$id.previous"
 $next = "$stage\AI Mate"
 $install = $false
 
@@ -32,6 +35,16 @@ function Download-Asset($tag, $file, $seconds) {
 
 }
 
+function Test-EngineRunning {
+    # Editor and overlay share an executable. Allow time for process teardown.
+    $engine = Get-Process -Name ai-mate -ErrorAction SilentlyContinue |
+        Where-Object Path -eq "$root\VRM-editor\ai-mate.exe"
+    foreach ($process in $engine) {
+        if (!$process.WaitForExit(5000)) { return $true }
+    }
+    return $false
+}
+
 function Preserve-Data {
     foreach ($path in 'assets','voices','desktop\background','desktop\widgets\custom','VRM-editor\assets','VRM-editor\mods') {
         if (Test-Path -LiteralPath "$root\$path") {
@@ -55,9 +68,8 @@ try {
     [void][IO.Directory]::CreateDirectory($stage)
     Download-Asset '' latest.json 6
     $manifest = Get-Content -Raw -LiteralPath "$stage\latest.json" | ConvertFrom-Json
-    $version = $manifest.version
-    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
-    if ([version]$version -le $Current) { [Console]::WriteLine('CURRENT'); return }
+    $version = [string]$manifest.version
+    if ((Compare-MateVersion $version $Current) -le 0) { [Console]::WriteLine('CURRENT'); return }
     $hash = $manifest.sha256
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
     $rsa.FromXmlString([IO.File]::ReadAllText("$root\public.xml"))
@@ -67,16 +79,25 @@ try {
     }
     $file = 'AI-Mate-Windows-x64.zip'
     $size = [long]$manifest.size
-    [Console]::WriteLine("DOWNLOAD $version 0 $size")
-    Download-Asset "v$version" $file 300
+    $archive = Join-Path $cache $file
     [Console]::WriteLine("VERIFY $version")
-    if ((Get-FileHash -LiteralPath "$stage\$file").Hash -ne $hash) { throw 'Invalid archive hash' }
+    if (![IO.File]::Exists($archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) {
+        [Console]::WriteLine("DOWNLOAD $version 0 $size")
+        Download-Asset "v$version" $file 300
+        [Console]::WriteLine("VERIFY $version")
+        if ((Get-FileHash -LiteralPath "$stage\$file").Hash -ne $hash) { throw 'Invalid archive hash' }
+        if ([IO.File]::Exists($archive)) { [IO.File]::Delete($archive) }
+        [IO.File]::Move("$stage\$file", $archive)
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory("$stage\$file", $stage)
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
     if (!(Test-Path -LiteralPath "$next\mate-desktop.exe")) { throw 'Incomplete release' }
     [Console]::WriteLine("READY $version")
-    if ([Console]::ReadLine() -cne 'INSTALL') { return }
-    if (Get-Process -Name ai-mate -ErrorAction SilentlyContinue | Where-Object Path -eq "$root\VRM-editor\ai-mate.exe") { [Console]::WriteLine("EDITOR"); return }
+    while ($true) {
+        if ([Console]::ReadLine() -cne 'INSTALL') { return }
+        if (!(Test-EngineRunning)) { break }
+        [Console]::WriteLine('READY OVERLAY')
+    }
     Preserve-Data
     $reply = '{"method":"status"}' | & "$next\mate-desktop.exe" --core | Out-String
     if ($LASTEXITCODE -or ($reply | ConvertFrom-Json).result -ne 'ready') { throw 'Core check failed' }
@@ -88,11 +109,15 @@ try {
     $install = $true
     [IO.Directory]::Move($root, $backup)
     try {
-        [IO.Directory]::Move($next, $root)
+        # The staged tree moved along with the old installation.
+        [IO.Directory]::Move("$backup\.updates\$id\AI Mate", $root)
     } catch {
         [IO.Directory]::Move($backup, $root)
         throw
     }
+    [IO.Directory]::Move("$backup\.updates", $cache)
+    [IO.File]::Delete($archive)
+    [IO.Directory]::Move($backup, "$cache\$id.previous")
 } catch {
     Add-Content -LiteralPath "$env:LOCALAPPDATA\AI-Mate-update.log" -Value "$(Get-Date -Format s) $_"
 } finally {
@@ -102,5 +127,7 @@ try {
         if ($Autostart) { $params.ArgumentList = '--autostart' }
         Start-Process @params
     }
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    if ((Test-Path -LiteralPath $stage) -and (Resolve-Path -LiteralPath $stage).Path -eq "$root\.updates\$id") {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
 }

@@ -112,7 +112,7 @@ fn identity(s: &Value) -> Result<(u32, u16), String> {
 #[cfg(windows)]
 fn editor_open(pid: u32) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    // The overlay API exposes its PID but not the editor viewport state.
+    // Fallback for older engines without editorOpen in the API.
     unsafe {
         let mut hwnd = std::ptr::null_mut();
         loop {
@@ -234,13 +234,40 @@ pub fn close_overlay() -> Result<(), String> {
             }
         }
     }
-    for _ in 0..50 {
+    wait_for_overlay_exit(&project)
+}
+
+#[cfg(windows)]
+fn wait_for_overlay_exit(project: &std::path::Path) -> Result<(), String> {
+    for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(100));
-        if !engine_running(&project)? {
+        if !engine_running(project)? {
             return Ok(());
         }
     }
     Err("Оверлей не завершил работу".into())
+}
+
+/// Returns false only when the editor itself is open.
+#[cfg(windows)]
+pub fn prepare_update() -> Result<bool, String> {
+    let project = root()?;
+    if !engine_running(&project)? {
+        return Ok(true);
+    }
+    let s = session()?;
+    let info = request(&s, "info", json!({}))?;
+    match info["editorOpen"].as_bool() {
+        Some(true) => return Ok(false),
+        Some(false) => match request(&s, "overlay.closeForUpdate", json!({}))?.as_str() {
+            Some("editor") => return Ok(false),
+            Some("closing") => wait_for_overlay_exit(&project)?,
+            _ => return Err("Неожиданный ответ оверлея".into()),
+        },
+        None if editor_open(identity(&s)?.0) => return Ok(false),
+        None => close_overlay()?,
+    }
+    Ok(true)
 }
 fn diagnostics(info: &Value) -> Vec<String> {
     let mut messages = Vec::new();
@@ -278,8 +305,8 @@ fn editor_diagnostics_include_each_problem_once() {
 pub fn poll(cached: Option<&Scene>, refresh_assets: bool) -> Result<Scene, String> {
     let s = session()?;
     let owner = identity(&s)?;
-    let open = editor_open(owner.0);
     let info = request(&s, "info", json!({}))?;
+    let open = info["editorOpen"].as_bool().unwrap_or_else(|| editor_open(owner.0));
     let revision = info["revision"].as_u64().ok_or("Нет ревизии")?;
     if let Some(old) =
         cached.filter(|c| !refresh_assets && c.session == owner && c.revision == revision)
@@ -519,37 +546,92 @@ fn detects_overlay_before_session_is_ready() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+#[cfg(any(test, windows))]
+fn bubble_lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty() {
+                let len = line.len();
+                line.push(' ');
+                line.push_str(word);
+                if fits(&line) {
+                    continue;
+                }
+                line.truncate(len);
+                lines.push(std::mem::take(&mut line));
+            }
+            if fits(word) {
+                line.push_str(word);
+                continue;
+            }
+            for cluster in word.graphemes(true) {
+                let len = line.len();
+                line.push_str(cluster);
+                if len != 0 && !fits(&line) {
+                    line.truncate(len);
+                    lines.push(std::mem::take(&mut line));
+                    line.push_str(cluster);
+                }
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+#[test]
+fn bubble_wraps_long_words_and_keeps_the_last_page() {
+    use unicode_segmentation::UnicodeSegmentation;
+    let answer = format!("Привет мир!\n{} конец", "👩‍💻а́".repeat(150));
+    let lines = bubble_lines(&answer, |s| s.graphemes(true).count() <= 8);
+    assert_eq!(lines[0], "Привет");
+    assert_eq!(lines[1], "мир!");
+    assert_eq!(lines[2], "👩‍💻а́".repeat(4));
+    assert!(lines.len() > 5);
+    assert_eq!(
+        lines.concat().replace(' ', ""),
+        answer.split_whitespace().collect::<String>()
+    );
+}
+
 #[cfg(windows)]
 pub fn bubble(answer: &str) {
     use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
-    let short = answer.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut caption = short.chars().take(118).collect::<String>();
-    if caption.len() < short.len() {
-        caption.push('…')
-    }
-    let mut caption: Vec<u16> = caption.encode_utf16().chain([0]).collect();
-    static CURRENT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+    let answer = answer.replace('\0', " ");
+    static CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     use std::sync::atomic::Ordering::Relaxed;
-    let seq=CURRENT.fetch_add(1,Relaxed)+1;
-    unsafe extern "system" fn paint(h:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
-        if msg==WM_ERASEBKGND{return 1}
-        if msg!=WM_PAINT{return DefWindowProcW(h,msg,w,l)}
-        let mut ps:PAINTSTRUCT=std::mem::zeroed();
-        let dc=BeginPaint(h,&mut ps);
-        let mut r:RECT=std::mem::zeroed();
-        GetClientRect(h,&mut r);
-        let brush=CreateSolidBrush(0x00312a27);
-        FillRect(dc,&r,brush);
+    let seq = CURRENT.fetch_add(1, Relaxed) + 1;
+    unsafe extern "system" fn paint(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_ERASEBKGND {
+            return 1;
+        }
+        if msg != WM_PAINT {
+            return DefWindowProcW(h, msg, w, l);
+        }
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        let mut r: RECT = std::mem::zeroed();
+        GetClientRect(h, &mut r);
+        let brush = CreateSolidBrush(0x00312a27);
+        FillRect(dc, &r, brush);
         DeleteObject(brush);
-        SetBkMode(dc,TRANSPARENT as i32);
-        SetTextColor(dc,0x00fffafb);
-        let old=SelectObject(dc,GetWindowLongPtrW(h,GWLP_USERDATA) as _);
-        let mut buf=[0u16;256];
-        let n=GetWindowTextW(h,buf.as_mut_ptr(),256);
-        r.left+=16;r.right-=16;r.top+=11;r.bottom-=8;
-        DrawTextW(dc,buf.as_mut_ptr(),n,&mut r,DT_CENTER|DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
-        SelectObject(dc,old);
-        EndPaint(h,&ps);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, 0x00fffafb);
+        let old = SelectObject(dc, GetWindowLongPtrW(h, GWLP_USERDATA) as _);
+        let mut buf = vec![0u16; GetWindowTextLengthW(h) as usize + 1];
+        let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
+        r.left += 16;
+        r.right -= 16;
+        r.top += 11;
+        r.bottom -= 8;
+        DrawTextW(dc, buf.as_mut_ptr(), n, &mut r, DT_CENTER | DT_NOPREFIX);
+        SelectObject(dc, old);
+        EndPaint(h, &ps);
         0
     }
     std::thread::spawn(move || {
@@ -594,46 +676,125 @@ pub fn bubble(answer: &str) {
             if GetWindowRect(handle, &mut rect) == 0 {
                 return;
             }
-            let font=CreateFontW(-17,0,0,0,500,0,0,0,1,0,0,4,0,windows_sys::w!("Segoe UI"));
-            let dc=GetDC(handle);
-            let old=SelectObject(dc,font);
-            let mut size=RECT{left:0,top:0,right:284,bottom:0};
-            DrawTextW(dc,caption.as_mut_ptr(),-1,&mut size,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
-            SelectObject(dc,old);ReleaseDC(handle,dc);
-            let width=(size.right+36).clamp(94,328);
-            let height=size.bottom+22;
-            let position=|r:RECT|{
-                let x=((r.left+r.right-width)/2).min(work.right-width).max(work.left);
-                let y=(r.top+(r.bottom-r.top)/9-height-8).min(work.bottom-height).max(work.top);
-                (x,y)
+            let font = CreateFontW(
+                -17,
+                0,
+                0,
+                0,
+                500,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                4,
+                0,
+                windows_sys::w!("Segoe UI"),
+            );
+            let dc = GetDC(handle);
+            let old = SelectObject(dc, font);
+            let max_width = (work.right - work.left - 44).clamp(1, 320);
+            let measure = |s: &str| {
+                let mut wide: Vec<u16> = s.encode_utf16().collect();
+                let mut bounds: RECT = std::mem::zeroed();
+                DrawTextW(
+                    dc,
+                    wide.as_mut_ptr(),
+                    wide.len() as i32,
+                    &mut bounds,
+                    DT_CALCRECT | DT_NOPREFIX,
+                );
+                (bounds.right, bounds.bottom)
             };
-            let (x,y)=position(rect);
-            let win=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_TRANSPARENT,
-                windows_sys::w!("STATIC"),caption.as_ptr(),WS_POPUP,x,y,width,height,
-                std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null());
-            if win.is_null(){DeleteObject(font);return}
-            SetWindowLongPtrW(win,GWLP_USERDATA,font as isize);
-            let proc=SetWindowLongPtrW(win,GWLP_WNDPROC,paint as *const () as isize);
-            SetWindowRgn(win,CreateRoundRectRgn(0,0,width+1,height+1,32,32),1);
-            SetLayeredWindowAttributes(win,0,0,LWA_ALPHA);
-            ShowWindow(win,SW_SHOWNOACTIVATE);
-            let start = std::time::Instant::now();
-            let mut msg: MSG = std::mem::zeroed();
-            while seq==CURRENT.load(Relaxed) && start.elapsed()<Duration::from_secs(6) && IsWindowVisible(handle)!=0 {
-                let ms=start.elapsed().as_millis() as u32;
-                let alpha=(ms*2).min(6000u32.saturating_sub(ms)).min(237);
-                SetLayeredWindowAttributes(win,0,alpha as u8,LWA_ALPHA);
-                if GetWindowRect(handle,&mut rect)!=0{
-                    let (x,y)=position(rect);
-                    SetWindowPos(win,std::ptr::null_mut(),x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
+            let lines = bubble_lines(&answer, |s| measure(s).0 <= max_width);
+            let rows = ((work.bottom - work.top - 30) / measure("Ау").1.max(1)).clamp(1, 5);
+            let pages = lines
+                .chunks(rows as usize)
+                .map(|chunk| {
+                    let text = chunk.join("\n");
+                    let (w, h) = measure(&text);
+                    (text, (w + 40).max(94), h + 24)
+                })
+                .collect::<Vec<_>>();
+            SelectObject(dc, old);
+            ReleaseDC(handle, dc);
+            for (text, width, height) in pages {
+                if seq != CURRENT.load(Relaxed) || IsWindowVisible(handle) == 0 {
+                    break;
                 }
-                while PeekMessageW(&mut msg, win, 0, 0, PM_REMOVE) != 0 {
-                    DispatchMessageW(&msg);
+                let duration = (text.chars().count() as u32 * 60).clamp(3500, 12000);
+                let caption: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                let position = |r: RECT| {
+                    let x = ((r.left + r.right - width) / 2)
+                        .min(work.right - width)
+                        .max(work.left);
+                    let y = (r.top + (r.bottom - r.top) / 9 - height - 8)
+                        .min(work.bottom - height)
+                        .max(work.top);
+                    (x, y)
+                };
+                let (x, y) = position(rect);
+                let win = CreateWindowExW(
+                    WS_EX_NOACTIVATE
+                        | WS_EX_TOPMOST
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_LAYERED
+                        | WS_EX_TRANSPARENT,
+                    windows_sys::w!("STATIC"),
+                    caption.as_ptr(),
+                    WS_POPUP,
+                    x,
+                    y,
+                    width,
+                    height,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                );
+                if win.is_null() {
+                    DeleteObject(font);
+                    return;
                 }
-                std::thread::sleep(Duration::from_millis(40));
+                SetWindowLongPtrW(win, GWLP_USERDATA, font as isize);
+                let proc = SetWindowLongPtrW(win, GWLP_WNDPROC, paint as *const () as isize);
+                SetWindowRgn(
+                    win,
+                    CreateRoundRectRgn(0, 0, width + 1, height + 1, 32, 32),
+                    1,
+                );
+                SetLayeredWindowAttributes(win, 0, 0, LWA_ALPHA);
+                ShowWindow(win, SW_SHOWNOACTIVATE);
+                let start = std::time::Instant::now();
+                let mut msg: MSG = std::mem::zeroed();
+                while seq == CURRENT.load(Relaxed)
+                    && start.elapsed() < Duration::from_millis(duration.into())
+                    && IsWindowVisible(handle) != 0
+                {
+                    let ms = start.elapsed().as_millis() as u32;
+                    let alpha = (ms * 2).min(duration.saturating_sub(ms)).min(237);
+                    SetLayeredWindowAttributes(win, 0, alpha as u8, LWA_ALPHA);
+                    if GetWindowRect(handle, &mut rect) != 0 {
+                        let (x, y) = position(rect);
+                        SetWindowPos(
+                            win,
+                            std::ptr::null_mut(),
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                        );
+                    }
+                    while PeekMessageW(&mut msg, win, 0, 0, PM_REMOVE) != 0 {
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                SetWindowLongPtrW(win, GWLP_WNDPROC, proc);
+                DestroyWindow(win);
             }
-            SetWindowLongPtrW(win,GWLP_WNDPROC,proc);
-            DestroyWindow(win);
             DeleteObject(font);
         }
     });
