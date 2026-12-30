@@ -104,7 +104,7 @@ try {
     }
     Preserve-Data
     $reply = '{"method":"status"}' | & "$next\mate-desktop.exe" --core | Out-String
-    if ($LASTEXITCODE -or ($reply | ConvertFrom-Json).result -ne 'ready') { throw 'Core check failed' }
+    if ($LASTEXITCODE -or ($reply | ConvertFrom-Json).result -ne 'ready') { throw "Core check failed: exit=$LASTEXITCODE reply=$reply" }
     if ($edition -eq 'Full') {
         & "$next\VRM-editor\ai-mate.exe" --project "$next\VRM-editor" --validate | Out-Null
         if ($LASTEXITCODE) { throw 'Editor check failed' }
