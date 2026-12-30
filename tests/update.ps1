@@ -1,5 +1,7 @@
 # Windows integration test. Use only a locally built, trusted application ZIP.
-param([string]$Archive = "$PSScriptRoot\..\dist\AI-Mate-Windows-x64.zip")
+param([string]$Archive, [ValidateSet('Lite','Standard','Full')][string]$Edition='Full')
+$suffix = if ($Edition -eq 'Full') { '' } else { "-$Edition" }
+if (!$Archive) { $Archive = "$PSScriptRoot\..\dist\AI-Mate-Windows-x64$suffix.zip" }
 $ErrorActionPreference = 'Stop'
 $tools = (Resolve-Path "$PSScriptRoot\..\tools\update").Path
 . "$tools\version-format.ps1"
@@ -24,11 +26,13 @@ try {
     'local' | Set-Content "$app\voices\mine.json"
     'saved' | Set-Content "$app\VRM-editor\mods\marker.txt"
     'old' | Set-Content "$app\version.txt"
-    '{"repository":"test/mate"}' | Set-Content "$app\channel.json" -Encoding ascii
+    $channel = @{repository='test/mate'}
+    if ($suffix) { $channel.edition = $Edition }
+    $channel | ConvertTo-Json | Set-Content "$app\channel.json" -Encoding ascii
     Copy-Item "$tools\version-format.ps1" $app
     $rsa.ToXmlString($false) | Set-Content "$app\public.xml" -Encoding ascii
     $hash = (Get-FileHash -LiteralPath $zip).Hash
-    $sig = $rsa.SignData([Text.Encoding]::UTF8.GetBytes("test/mate|0.1.4-Hotfix|$hash"),'SHA256')
+    $sig = $rsa.SignData([Text.Encoding]::UTF8.GetBytes("test/mate$suffix|0.1.4-Hotfix|$hash"),'SHA256')
     @{version='0.1.4-Hotfix';sha256=$hash;signature=[Convert]::ToBase64String($sig);size=(Get-Item $zip).Length} |
         ConvertTo-Json | Set-Content "$test\latest.json" -Encoding ascii
     $zip | Set-Content "$test\source.txt" -Encoding UTF8
@@ -57,11 +61,14 @@ try {
     }
     if ((Invoke-TestUpdate CANCEL '0.1.4-Hotfix') -ne 'CURRENT') { throw 'Same version offered again' }
     $first = Invoke-TestUpdate CANCEL '0.1.4'
-    if ($first -notmatch 'DOWNLOAD .* READY' -or !(Test-Path "$app\.updates\AI-Mate-Windows-x64.zip")) { throw $first }
+    if ($first -notmatch 'DOWNLOAD .* READY' -or !(Test-Path "$app\.updates\AI-Mate-Windows-x64$suffix.zip")) { throw $first }
     Remove-Item -LiteralPath "$test\source.txt"
     $retry = Invoke-TestUpdate @('INSTALL','INSTALL') '0.1.4'
     if ($retry -match 'DOWNLOAD' -or $retry -notmatch 'READY .* READY OVERLAY INSTALL RESTART') { throw $retry }
-    foreach ($path in 'voices\mine.json','VRM-editor\mods\marker.txt','mate-desktop.exe','mate-memory.exe','mate-tts.exe') {
+    $expected = @('voices\mine.json','VRM-editor\mods\marker.txt','mate-desktop.exe')
+    if ($Edition -ne 'Lite') { $expected += 'mate-memory.exe' }
+    if ($Edition -eq 'Full') { $expected += 'mate-tts.exe' }
+    foreach ($path in $expected) {
         if (!(Test-Path -LiteralPath "$app\$path")) { throw "Missing $path" }
     }
     if (!(Get-ChildItem "$app\.updates" -Directory -Filter '*.previous')) { throw 'No backup' }

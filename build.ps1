@@ -50,6 +50,11 @@ try {
     if ($spec.Workers -contains 'mate-memory') { Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse }
     if ($full) {
         New-Item -ItemType Directory -Force -Path "$package\voices" | Out-Null
+        if ($env:AI_MATE_CRT) {
+            foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll') {
+                Copy-Item -LiteralPath "$env:AI_MATE_CRT\$dll" -Destination $package
+            }
+        }
         Copy-Item -LiteralPath "$PSScriptRoot\voices\LICENSE" -Destination "$package\voices"
         Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
             Where-Object BaseName -Match '^(?:[FM][1-5]|mita|sleepy_mita|P12)$' |

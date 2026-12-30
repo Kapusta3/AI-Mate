@@ -27,6 +27,11 @@ $links = @{
 foreach ($entry in $links.GetEnumerator()) {
     New-Item -ItemType Junction -Path "$base\$($entry.Key)" -Target $entry.Value | Out-Null
 }
+# App-local VC runtime for the embedded Python and ONNX Runtime in Full.
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+$vs = & $vswhere -latest -products '*' -property installationPath
+$env:AI_MATE_CRT = (Get-Item "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+if (!$env:AI_MATE_CRT) { throw 'VC runtime not found' }
 foreach ($edition in 'Lite','Standard','Full') {
     ./build.ps1 -Edition $edition
 }
