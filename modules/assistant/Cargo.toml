@@ -1,0 +1,28 @@
+[package]
+name = "mate-assistant"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+widgets = []
+windows = ["dep:mate-windows"]
+
+[dependencies]
+mate-contracts = { path = "../../shared/contracts" }
+mate-avatar = { path = "../avatar" }
+mate-feeds = { path = "../feeds" }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+regex = "1"
+chrono = "0.4"
+chrono-tz = { version = "0.10", default-features = false }
+scraper = { version = "0.24", default-features = false }
+fasteval = { version = "0.2", default-features = false }
+ai-mate-core = { path = "../../core", default-features = false }
+mate-storage = { path = "../storage", default-features = false }
+mate-windows = { path = "../windows", optional = true }
+url = "2"

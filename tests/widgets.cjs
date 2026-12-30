@@ -27,12 +27,23 @@ function fixtures(source) {
       profiles[profiles.findIndex(p=>p.name===active.name)]=active;
     }
     if(cmd==="settings"||cmd==="apply")return {profiles,active};
-    if(cmd==="open_chat")return empty;
+    if(cmd==="open_chat"||input?.op==="chat_approval"){
+      const saved=JSON.parse(localStorage.testApprovals||"{}");
+      const id=input.id|| (cmd==="open_chat" ? 0 : 9);
+      if(input.op==="chat_approval"){
+        saved[id]={approval_mode:input.approval_mode,draft:saved[id]?.draft??input.text};
+        localStorage.testApprovals=JSON.stringify(saved);
+        if(input.id)return null;
+      }
+      const list=saved[9]?[[9,"Новый диалог",Date.now(),0],...chats]:chats;
+      return {...empty,id,chats:list,...saved[id]};
+    }
     if(cmd==="tool_decision"){
       window.decision(input);
       return;
     }
     if(cmd==="send_message" && input.text==="Проверка инструментов"){
+      window.approvalMode=input.approval_mode;
       const action={id:"confirm",title:"Таймер",detail:"Запустить на 60 сек.",status:"ask",sources:[]};
       deltas.onmessage({result:"activity",text:JSON.stringify(action)});
       window.approved=await new Promise(resolve=>window.decision=resolve);
@@ -64,6 +75,7 @@ function fixtures(source) {
       await new Promise(resolve=>window.continueChat=resolve);
       return {...empty,id:7,chats,turns:[["Старый чат","Архив"],["Обычный режим","Тест"],[input.text,"Первая часть"]],
         models:["gpt-test","gpt-test","google/gemma-4-e4b"],
+        usage:[{tokens:542},{},{tokens:70,input_tokens:21948,cached_tokens:20224,context_tokens:11190,model_requests:2}],
         generated:[[],[],["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="]],
         reasoning:[{text:"",summary:true,ms:null},{text:"Краткий план",summary:true,ms:600},
           {text:"Проверка данных",summary:false,ms:1720}]};
@@ -88,7 +100,7 @@ function fixtures(source) {
           localStorage.board=JSON.stringify(input.board);
           return true;
         }
-        return JSON.parse(localStorage.board||"{}");
+        return JSON.parse(localStorage.board||'{"lists":["Работа"]}');
       case "widget_files": return {"ss14.js":source,...JSON.parse(localStorage.cards||"{}")};
       case "save_card":{
         const cards=JSON.parse(localStorage.cards||"{}");
@@ -175,8 +187,46 @@ function fixtures(source) {
     await page.locator('.drawer [title="Скрыть историю"]').click();
     await page.reload();
     await page.locator('.rail [title="История"]').waitFor();
-    await page.locator(".tool-toggle").click();
-    await page.locator(".tool-quick button").click();
+    const permission=page.locator(".tool-picker > summary");
+    const modes=page.locator(".tool-mode");
+    await page.locator(".compose-line textarea").fill("Текст до первого сообщения");
+    assert.equal(await permission.textContent(),"Запрашивать разрешение");
+    await permission.click();
+    assert.equal(await page.locator(".tool-quick strong").innerText(),"Как подтверждать действия AI Mate?");
+    assert.equal(await modes.count(),3);
+    await modes.nth(1).click();
+    assert.equal(await permission.textContent(),"Подтверждать за меня");
+    await permission.click();
+    await modes.last().click();
+    await page.locator(".mate-dialog button").first().click();
+    assert.equal(await permission.textContent(),"Подтверждать за меня");
+    await permission.click();
+    await modes.last().click();
+    await page.locator(".mate-dialog .primary").click();
+    await page.locator(".tool-picker > summary.full").waitFor();
+    assert.equal(await permission.textContent(),"Полный доступ");
+    await permission.click();
+    assert.equal(await modes.last().getAttribute("aria-pressed"),"true");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await permission.filter({hasText:"Полный доступ"}).waitFor();
+    assert.equal(await page.locator(".compose-line textarea").inputValue(),"Текст до первого сообщения");
+    await page.locator('.chat .rail [title="История"]').click();
+    await page.locator(".drawer .chat-row").filter({hasText:"Старый чат"}).locator("button").first().click();
+    await permission.filter({hasText:"Запрашивать разрешение"}).waitFor();
+    await permission.click();
+    await modes.nth(1).click();
+    await permission.filter({hasText:"Подтверждать за меня"}).waitFor();
+    await page.reload();
+    await permission.filter({hasText:"Подтверждать за меня"}).waitFor();
+    await page.locator(".drawer .chat-row").filter({hasText:"Новый диалог"}).locator("button").first().click();
+    await permission.filter({hasText:"Полный доступ"}).waitFor();
+    await page.locator('.drawer [title="Скрыть историю"]').click();
+    await page.locator(".chat .rail [title='Новый чат']").click();
+    await permission.filter({hasText:"Запрашивать разрешение"}).waitFor();
+    await permission.click();
+    await page.locator(".tool-quick > .row button").click();
+    await page.locator(".tool-settings-link").click();
     await page.locator("#assistant-tools").waitFor();
     assert.equal(await page.locator(".tool-rule").count(),36);
     const filter=page.locator(".tool-filter input");
@@ -192,6 +242,7 @@ function fixtures(source) {
     await page.locator(".compose-line textarea").fill("Проверка инструментов");
     await page.locator(".send").click();
     await page.locator(".tool-approval .primary").click();
+    assert.equal(await page.evaluate(()=>window.approvalMode),"request");
     await page.locator(".reply .tool-log > summary").click();
     assert.match(await page.locator(".reply .tool-log").innerText(),/Готово/);
     await page.locator(".reply .tool-entry > summary").first().click();
@@ -254,13 +305,41 @@ function fixtures(source) {
     assert.match(await notices.first().innerText(),/google\/gemma-4-e4b/);
     assert.equal(await thought.count(),2);
     assert.equal(await thought.last().locator("div").isVisible(),false);
-    await thought.last().locator("summary").filter({hasText:"Размышления · 1.7 с"}).click();
+    const heading=thought.last().locator("summary");
+    assert.equal(await heading.innerText(),"Размышления");
+    assert.match(await heading.getAttribute("title"),/1,7 с/);
+    await heading.click();
     assert.equal(await thought.last().locator("div").innerText(),"Проверка данных");
     await thought.first().locator("summary").filter({hasText:"Краткое изложение"}).click();
     assert.equal(await thought.first().locator("div").innerText(),"Краткий план");
     assert.equal(await page.locator(".answer").last().innerText(),"Первая часть");
     assert.equal(await page.getByText("Пояснить ответ",{exact:true}).count(),0);
-    assert.equal(await page.locator(".answer-actions").first().locator("button:visible").count(),2);
+    const actions=page.locator(".answer-actions");
+    assert.equal(await actions.first().locator("button:visible").count(),3);
+    assert.equal(await actions.first().locator(".usage > span:visible").innerText(),"↓542");
+    assert.equal(await actions.nth(1).locator(".usage").count(),0);
+    const usage=actions.last().locator(".usage");
+    assert.deepEqual(await usage.locator("> span:visible").allInnerTexts(),["↑21,9 тыс.","↓70"]);
+    await usage.hover();
+    const tip=usage.getByRole("tooltip");
+    await tip.waitFor();
+    assert.match(await tip.innerText(),/Отправлено: 21\s948\s+Сгенерировано: 70\s+Из кэша: 20\s224\s+Контекст в конце хода: 11\s190\s+Запросов к модели: 2/);
+    const more=actions.last().getByLabel("Ещё");
+    const menu=page.locator("#reply-menu");
+    await more.click();
+    await tip.waitFor({state:"hidden"});
+    await menu.getByText("Сохранить в заметки").click();
+    await menu.waitFor({state:"hidden"});
+    await page.waitForFunction(()=>JSON.parse(localStorage.board).notes.at(-1)==="Первая часть");
+    await more.click();
+    await menu.getByText("Добавить в задачи").click();
+    await menu.getByText("Работа").click();
+    await page.waitForFunction(()=>JSON.parse(localStorage.board).tasks.at(-1)[0]==="Первая часть");
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.board).groups.at(-1)),1);
+    await more.click();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state:"hidden"});
+    assert.equal(await thought.last().locator("div").isVisible(),true);
     const composer=page.locator(".compose-line textarea");
     const rows=page.locator(".drawer .chat-row");
     const dialog=page.locator("dialog.mate-dialog[open]");
@@ -495,7 +574,20 @@ function fixtures(source) {
       assert.equal(await action.innerText(),"Установить и перезапустить");
     }
     assert.deepEqual(await page.evaluate(()=>window.updateActions.slice(-3)),["check","install","install"]);
+    const bare=await context.newPage();
+    bare.on("pageerror",error=>errors.push(error.message));
+    await bare.addInitScript(fixtures,fs.readFileSync("desktop/widgets/ss14.js","utf8"));
+    await bare.addInitScript(()=>window.__MATE_MODULES__={widgets:false,windows:false,assistant:false});
+    await bare.goto("http://localhost/");
+    await bare.locator(".dragbar").waitFor();
+    assert.equal(await bare.locator("nav button").filter({hasText:"Рабочий стол"}).count(),0);
+    assert.equal(await bare.locator(".tool-picker,#assistant-tools,.tile[data-widget]").count(),0);
+    assert.equal(await bare.locator(".dictate").isVisible(),false);
+    assert.equal(await bare.locator(".send").count(),1);
+    await bare.locator('footer [title="Настройки модели"]').click();
+    assert.equal(await bare.locator('[data-jump="assistant-tools"]').count(),0);
+    await bare.close();
     assert.deepEqual(errors,[]);
-    console.log("Chat streaming, settings and widgets passed");
+    console.log("Chat streaming, settings, widgets and optional UI passed");
   } finally {await browser.close()}
 })();

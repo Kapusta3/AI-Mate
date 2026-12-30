@@ -100,23 +100,96 @@ pub fn Permissions() -> impl IntoView {
     }
 }
 
+fn access_icon(mode: catalog::ApprovalMode) -> impl IntoView {
+    use catalog::ApprovalMode::*;
+    let path = match mode {
+        Request => "M12 2.5 20 6v5c0 5-3 8-8 10.5C7 19 4 16 4 11V6Z M8.7 11.6l2.2 2.2 4.6-4.7",
+        Auto => "M10 4c1.1 6.1 2.9 7.9 9 9-6.1 1.1-7.9 2.9-9 9-1.1-6.1-2.9-7.9-9-9 6.1-1.1 7.9-2.9 9-9Z M19 2v6 M16 5h6",
+        Full => "M7 10V7a5 5 0 0 1 9.9-1 M6.5 10h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M12 14v3",
+    };
+    view! {
+        <svg class="access-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d=path/>
+        </svg>
+    }
+}
+
 #[component]
 pub fn Quick(off: Sig<bool>) -> impl IntoView {
+    use catalog::ApprovalMode::*;
+    const MODES: [(catalog::ApprovalMode, &str, &str); 3] = [
+        (Request, "Запрашивать разрешение", "Спрашивать перед выходом в интернет и записью файлов"),
+        (Auto, "Подтверждать за меня", "Спрашивать только о потенциально опасных действиях"),
+        (Full, "Полный доступ", "Интернет, файлы и управление ПК без подтверждений"),
+    ];
     let u = ui();
-    let opened = sig::<bool>();
+    let mode = u.approval_mode;
+    let select = move |value| {
+        if u.busy.get_untracked() || mode.get_untracked() == value {
+            return;
+        }
+        let id = u.page.with_untracked(|p| p.id);
+        spawn_local(async move {
+            if value == Full && mate_dialog("Разрешить полный доступ?", "", "access").await.as_string().is_none() {
+                return;
+            }
+            if u.busy.get_untracked() || u.page.with_untracked(|p| p.id != id) {
+                return;
+            }
+            u.busy.set(true);
+            let input = Input {
+                id,
+                approval_mode: value,
+                text: if id == 0 { u.draft.get_untracked() } else { String::new() },
+                ..op("chat_approval")
+            };
+            match work::<Option<Page>>(input).await {
+                Ok(Some(p)) => u.set_page(p),
+                Ok(None) => mode.set(value),
+                Err(e) => notify(format!("Не удалось сохранить режим доступа. {e}")),
+            }
+            u.busy.set(false);
+        });
+    };
+    let more = sig::<bool>();
     let globally_off = move || {
         u.saved_prefs
             .with(|v| v.as_ref().is_none_or(|v| v.general.tools.disabled))
     };
     let active = move || !globally_off() && !off.get();
+    let label = move || {
+        if !active() { return "Инструменты выключены"; }
+        MODES.iter().find(|m|m.0==mode.get()).unwrap().1
+    };
     view! {
-        <button class="tool-toggle" class:enabled=active title="Инструменты" aria-label="Инструменты" aria-expanded=move||opened.get().to_string() on:click=move|_|opened.update(|v|*v=!*v)><i>""</i></button>
-        <button class="tool-dismiss" aria-label="Закрыть" hidden=move||!opened.get() on:click=move|_|opened.set(false)></button>
-        <div class="tool-quick glass" hidden=move||!opened.get()>
-            <label class="row">"Инструменты в чате"<input type="checkbox" prop:checked=active disabled=move||globally_off()||u.busy.get() on:change=move|e|off.set(!event_target_checked(&e))/></label>
-            <small>{move||if globally_off(){"Выключены в настройках"}else if off.get(){"Отключены до включения или перезапуска"}else{"Действуют сохранённые разрешения"}}</small>
-            <button on:click=move|_|{opened.set(false);settings(u)}>"Настроить разрешения ›"</button>
+        <details class="tool-picker" on:toggle=move|_|more.set(false)>
+        <summary title=label class:full=move||active()&&mode.get()==Full>
+            {move||active().then(||access_icon(mode.get()))}<span>{label}</span>
+        </summary>
+        <div class="tool-quick glass">
+        <div class="row"><strong>"Как подтверждать действия AI Mate?"</strong>
+            <button aria-expanded=move||more.get().to_string() on:click=move|_|more.update(|v|*v=!*v)>{move||if more.get(){"Свернуть"}else{"Подробнее"}}</button>
         </div>
+        <div role="group" aria-label="Режим подтверждения" hidden=move||more.get()||!active()>
+        {MODES.into_iter().map(|(value,title,hint)|view!{
+            <button class="tool-mode" class:full=value==Full aria-pressed=move||(mode.get()==value).to_string()
+                disabled=u.busy on:click=move|_|select(value)>
+                {access_icon(value)}
+                <span>{title}<small>{hint}</small></span>
+                <svg class="access-check" width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+                    <circle cx="9" cy="9" r="8.5"/><path d="m5.5 9 2.4 2.4 4.7-5" stroke="#262832" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                </svg>
+            </button>
+        }).collect_view()}
+        </div>
+        <div class="tool-info" hidden=move||!more.get()&&active()>
+            <label class="row">"Инструменты в чате"<input type="checkbox" prop:checked=active disabled=move||globally_off()||u.busy.get() on:change=move|e|off.set(!event_target_checked(&e))/></label>
+            <small>{move||if globally_off(){"Выключены в настройках"}else if off.get(){"Отключены до включения или перезапуска"}else{"Режим сохраняется для этого чата даже после перезапуска. Автоматический режим разрешает поиск, чтение из выбранной папки и простые действия. Полный доступ отменяет запросы, включая снимки экрана и управление ПК. Явные запреты и исключения сохраняются."}}</small>
+            <button class="tool-settings-link" on:click=move|_|settings(u)>"Настроить разрешения ›"</button>
+        </div>
+        </div>
+        </details>
     }
 }
 pub fn decide(id: String, allow: bool) {

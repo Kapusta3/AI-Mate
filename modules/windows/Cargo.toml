@@ -1,0 +1,20 @@
+[package]
+name = "mate-windows"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mate-contracts = { path = "../../shared/contracts" }
+mate-feeds = { path = "../feeds" }
+serde_json = "1"
+windows = {version="0.52",features=["Media_Control","Foundation","Storage_Streams","Foundation_Collections","Win32_System_Com","Win32_UI_Accessibility","Win32_Foundation","Win32_System_Variant","Win32_System_Ole","Win32_System_Com_StructuredStorage","Win32_Media_Audio","Win32_Media_Audio_Endpoints"]}
+windows-sys = {version = "0.59", features = ["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_Graphics_Gdi","Win32_Security","Win32_System_Threading","Win32_System_Registry"]}
+libloading = "0.9"
+clipboard-win = {version="5.5",features=["std"]}
+chrono = "0.4"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png","jpeg","bmp","webp","gif"] }

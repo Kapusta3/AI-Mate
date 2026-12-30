@@ -1,0 +1,21 @@
+[package]
+name = "mate-storage"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+ai-mate-core = { path = "../../core", default-features = false }
+mate-contracts = { path = "../../shared/contracts" }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }

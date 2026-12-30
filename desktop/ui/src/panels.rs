@@ -159,7 +159,7 @@ pub fn Extra() -> impl IntoView {
     <h3>"Сообщения в этом чате · "{move||page.with(|p|p.turns.len()*2)}</h3>
     <p>"При включённой истории для ответа используются до 12 последних пар сообщений текущего подключения. Граф памяти общий для всех подключений."</p>
     <button class="pill" on:click=move |_|u.go(0)>"Открыть текущий чат"</button></details></div>
-    <div hidden=move||tab.get()!=6><h2>"Инструменты"</h2><div class="card glass"><h3>"Инструменты в чате"</h3><p>"Веб-поиск, расчёты, память, управление Windows и реакции персонажа."</p><button class="pill" on:click=move |_|tools::settings(u)>"Настроить разрешения ›"</button></div><div class="card glass"><h3>"ChatGPT Dots"</h3>
+    <div hidden=move||tab.get()!=6><h2>"Инструменты"</h2><div class="card glass" hidden=!has_module("assistant")><h3>"Инструменты в чате"</h3><p>"Веб-поиск, расчёты, память, управление Windows и реакции персонажа."</p><button class="pill" on:click=move |_|tools::settings(u)>"Настроить разрешения ›"</button></div><div class="card glass"><h3>"ChatGPT Dots"</h3>
     <p>"Войдите в ChatGPT под тем же аккаунтом и выберите своё рабочее пространство. Переписка с Альмой останется в ChatGPT. AI Mate не читает её и не отправляет черновик автоматически."</p>
     <button class="pill" on:click=move |_|u.go(8)>"Открыть Dots в AI Mate"</button><button on:click=move |_|u.run(op("dots"))>"В браузере ↗"</button>
     <button disabled=move||draft.with(String::is_empty) on:click=move |_|{u.run(Input{text:draft.get_untracked(),..op("copy")});u.go(8)}>"Скопировать черновик и открыть"</button></div></div>
@@ -187,11 +187,11 @@ pub fn Settings() -> impl IntoView {
     view! {
     <section class="settings" hidden=move||tab.get()!=4>
     <aside class="glass"><input placeholder="Поиск настроек…" on:input=move|e|search.set(event_target_value(&e))/>
-    {[0usize,1,4,2,3,VOICE_CATEGORY,6,5].into_iter().map(|i|{
+    {[0usize,1,4,2,3,VOICE_CATEGORY,6,5].into_iter().filter(|i|*i!=4 || has_module("widgets")).map(|i|{
         let name=names[i];let group=groups[i];
         view!{<div hidden=move||{let q=search.get().to_lowercase();!format!("{} {}",name,keywords[i]).to_lowercase().contains(&q)&&!group.iter().any(|g|g.1.to_lowercase().contains(&q))}>
         <button class="category" class:active=move||cat.get()==i on:click=move |_|cat.set(i)><i>{["","","","","","","",""][i]}</i>{name}</button>
-        <div class="subnav" hidden=move||cat.get()!=i||group.is_empty()>{group.iter().map(|&(id,title)|view!{<button data-jump=id>{title}</button>}).collect_view()}</div></div>}
+        <div class="subnav" hidden=move||cat.get()!=i||group.is_empty()>{group.iter().filter(|(id,_)|*id!="assistant-tools" || has_module("assistant")).map(|&(id,title)|view!{<button data-jump=id>{title}</button>}).collect_view()}</div></div>}
     }).collect_view()}</aside>
     <div class="content"><h2>{move||names[cat.get()]}</h2>
     <div hidden=move||cat.get()!=0><general::GeneralSettings/></div>
@@ -211,7 +211,7 @@ pub fn Settings() -> impl IntoView {
     <small>"В инструкции используйте {name}. При отправке оно заменится именем из поля выше."</small>
     <label>"Инструкция"<textarea rows="7" prop:value=move||p.get().instruction on:input=move|e|p.update(|v|v.instruction=event_target_value(&e))></textarea></label>
     <button on:click=move |_|p.update(|v|v.instruction=DEFAULT_INSTRUCTION.into())>"Восстановить инструкцию"</button></div>
-    <tools::Permissions/>
+    {has_module("assistant").then(|| view!{<tools::Permissions/>})}
     <div class="card glass" id="abilities"><h3>"Возможности"</h3>
     <label class="row">"Разрешить вложения в чате"<input type="checkbox" prop:checked=move||!p.get().general.block_files on:change=move|e|p.update(|v|v.general.block_files=!event_target_checked(&e))/></label>
     <button class="pill" on:click=move |_|u.go(6)>"Инструменты и ChatGPT Dots"</button></div>

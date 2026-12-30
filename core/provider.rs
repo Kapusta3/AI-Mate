@@ -213,29 +213,60 @@ fn parse_json(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|_| "Сервер вернул некорректный JSON".into())
 }
 
-/// Output tokens include reasoning. Missing detail is different from zero reasoning.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct TokenUsage {
-    #[serde(default, rename = "tokens", skip_serializing_if = "Option::is_none")]
-    pub total: Option<u64>,
-    #[serde(
-        default,
-        rename = "reasoning_tokens",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reasoning: Option<u64>,
+const CONTEXT_ERROR: &str = "Сообщение не помещается в контекст модели. Откройте новый чат, сократите документ или увеличьте контекст в настройках сервера.";
+
+// Use only known error categories. A server may echo the prompt or the data URL.
+fn rejection(data: &str) -> Option<&'static str> {
+    let response = parse_json(data).ok()?;
+    let reason = response["error"]["message"]
+        .as_str()
+        .or_else(|| response["error"].as_str())
+        .or_else(|| response["message"].as_str())?
+        .to_ascii_lowercase();
+    if [
+        "context length",
+        "context window",
+        "context size",
+        "n_ctx",
+        "too many tokens",
+        "context overflow",
+        "exceeds the available context",
+    ]
+    .iter()
+    .any(|key| reason.contains(key))
+    {
+        return Some(CONTEXT_ERROR);
+    }
+    if [
+        "does not support image",
+        "doesn't support image",
+        "not support vision",
+        "image input is not supported",
+        "multimodal projector",
+        "mmproj",
+        "text-only",
+    ]
+    .iter()
+    .any(|key| reason.contains(key))
+    {
+        return Some("Модель не принимает изображения. Выберите модель со зрением и проверьте, что загружен её визуальный модуль.");
+    }
+    None
 }
 
-impl TokenUsage {
-    fn add(&mut self, next: Self) {
-        if let Some(v) = next.total {
-            self.total = Some(self.total.unwrap_or(0).saturating_add(v));
-        }
-        if let Some(v) = next.reasoning {
-            self.reasoning = Some(self.reasoning.unwrap_or(0).saturating_add(v));
-        }
-    }
+pub use mate_contracts::TokenUsage;
+
+trait HttpUsage {
+    fn update_http(&mut self, usage: &Value);
+}
+impl HttpUsage for TokenUsage {
     fn update_http(&mut self, usage: &Value) {
+        if !usage.is_object() {
+            return;
+        }
+        self.input_tokens = usage["prompt_tokens"].as_u64().or(self.input_tokens);
+        self.cached_tokens = usage["prompt_tokens_details"]["cached_tokens"].as_u64().or(self.cached_tokens);
+        self.context_tokens = usage["total_tokens"].as_u64().or(self.context_tokens);
         if let Some(total) = usage["completion_tokens"].as_u64() {
             self.total = Some(total);
         }
@@ -243,6 +274,26 @@ impl TokenUsage {
             self.reasoning = Some(reasoning);
         }
     }
+}
+
+#[test]
+fn token_counts_sum_calls_but_keep_only_last_context() {
+    let mut turn = TokenUsage::default();
+    for (input, output, cached) in [(10740,18,9900), (11138,52,10324)] {
+        let mut usage = TokenUsage::default();
+        usage.update_http(&json!({"prompt_tokens": input, "completion_tokens":output,
+            "prompt_tokens_details":{"cached_tokens":cached}}));
+        usage.update_http(&Value::Null);
+        turn.add(usage);
+    }
+    assert_eq!(turn.input_tokens, Some(21878));
+    assert_eq!(turn.total, Some(70));
+    assert_eq!(turn.context_tokens, Some(11190));
+    assert_eq!(turn.cached_tokens, Some(20224));
+    assert_eq!(turn.model_requests, Some(2));
+    turn.add(TokenUsage::default());
+    assert_eq!(turn.total, None);
+    assert_eq!(turn.context_tokens, None);
 }
 
 pub(crate) enum StreamPart<'a> {
@@ -310,7 +361,11 @@ impl ChatStream {
         let chunk = match parse_json(data) {
             Ok(value) if value["error"].is_null() => value,
             Ok(_) => {
-                self.error = Some("Провайдер прервал генерацию ответа".into());
+                self.error = Some(
+                    rejection(data)
+                        .unwrap_or("Провайдер прервал генерацию ответа")
+                        .into(),
+                );
                 return;
             }
             Err(message) => {
@@ -375,6 +430,65 @@ impl ChatStream {
 }
 
 impl Target {
+    pub fn local(&self) -> bool {
+        if self.profile.codex {
+            return false;
+        }
+        let host = self
+            .profile
+            .url
+            .trim()
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split('/').next())
+            .unwrap_or_default();
+        ["127.0.0.1", "localhost", "[::1]"]
+            .iter()
+            .any(|h| host == *h || host.strip_prefix(h).is_some_and(|s| s.starts_with(':')))
+    }
+
+    // LM Studio exposes vision capabilities outside its OpenAI-compatible API.
+    // Missing metadata is not evidence that the model is text-only.
+    fn check_vision(&self) -> Result<(), String> {
+        if self.profile.name != "LM Studio" {
+            return Ok(());
+        }
+        let Some(base) = self
+            .profile
+            .url
+            .trim()
+            .trim_end_matches('/')
+            .strip_suffix("/v1")
+        else {
+            return Ok(());
+        };
+        let mut api = self.clone();
+        api.profile.url = format!("{base}/api/v1");
+        let Some(catalog) = api
+            .http("models", None, |_| {})
+            .ok()
+            .and_then(|s| parse_json(&s).ok())
+        else {
+            return Ok(());
+        };
+        let models = catalog["models"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let model = self.profile.model.trim();
+        if models
+            .iter()
+            .any(|m| m["key"] == model && m["capabilities"]["vision"] == false)
+        {
+            let alternative = models
+                .iter()
+                .find(|m| m["capabilities"]["vision"] == true)
+                .and_then(|m| m["key"].as_str())
+                .unwrap_or("модель с поддержкой изображений");
+            return Err(format!("«{model}» не поддерживает изображения. Выберите {alternative} и отправьте сообщение ещё раз."));
+        }
+        Ok(())
+    }
+
     /// One independent request, with no chat history, streaming or companion persona.
     pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
         if self.profile.codex {
@@ -412,10 +526,13 @@ impl Target {
             "\n%{http_code}",
             "--url",
             &format!("{url}/{path}"),
-            "--config",
-            "-",
         ]);
         let mut config = String::new();
+        // Avoid curl's config line length limit for large inline images.
+        let raw_body = body.is_some() && self.key.is_empty();
+        if !raw_body {
+            cmd.args(["--config", "-"]);
+        }
         if !self.key.is_empty() {
             if !self.key.bytes().all(|c| c.is_ascii_graphic()) {
                 return Err("Некорректный ключ".into());
@@ -426,14 +543,29 @@ impl Target {
             ));
         }
         if let Some(body) = body {
-            config.push_str(&format!(
-                "header = \"Content-Type: application/json\"\ndata-raw = {}\n",
-                json!(body.to_string())
-            ));
+            if raw_body {
+                cmd.args([
+                    "--header",
+                    "Content-Type: application/json",
+                    "--data-binary",
+                    "@-",
+                ]);
+                config = body.to_string();
+            } else {
+                config.push_str(&format!(
+                    "header = \"Content-Type: application/json\"\ndata-raw = {}\n",
+                    json!(body.to_string())
+                ));
+            }
         }
         let output = execute(cmd, config, 155, on_line)?;
         let (data, status) = output.rsplit_once('\n').ok_or("Нет HTTP-статуса")?;
         if !status.starts_with('2') {
+            if self.local() && matches!(status, "400" | "422") {
+                if let Some(reason) = rejection(data) {
+                    return Err(reason.into());
+                }
+            }
             return Err(format!(
                 "HTTP {status}. Проверьте адрес, модель и права доступа."
             ));
@@ -514,6 +646,12 @@ impl Target {
         }
         let content = if files.is_empty() {
             json!(text)
+        } else if self.local() {
+            let content = crate::attachments::content(text, files)?;
+            if content.is_array() {
+                self.check_vision()?;
+            }
+            content
         } else {
             let mut parts = vec![json!({"type":"text","text":text})];
             for (name, url) in files {
@@ -590,6 +728,44 @@ impl Target {
                     });
                 }
             });
+            // LM Studio can send the same error as an SSE event under HTTP 200.
+            if first
+                && !files.is_empty()
+                && self.local()
+                && stream.answer.is_empty()
+                && stream.reasoning.is_empty()
+                && stream.calls.is_empty()
+                && (matches!(&body, Err(m) if m == CONTEXT_ERROR)
+                    || stream.error.as_deref() == Some(CONTEXT_ERROR))
+            {
+                // Preserve the system prompt and every part of the current message.
+                let messages = payload["messages"].as_array_mut().unwrap();
+                let start = usize::from(!instruction.is_empty());
+                let last = messages.len() - 1;
+                let detail = if start < last {
+                    messages.drain(start..last);
+                    "Вложение не помещается вместе с историей. Повторяю без прошлых сообщений."
+                } else if missed.is_none()
+                    && payload.as_object_mut().unwrap().remove("tools").is_some()
+                {
+                    "Для вложения не хватает контекста. Повторяю без инструментов."
+                } else {
+                    return Err(CONTEXT_ERROR.into());
+                };
+                if let Some(cb) = emit.as_deref_mut() {
+                    cb(StreamPart::Activity(
+                        json!(crate::activity::Activity {
+                            id: "unsupported".into(),
+                            title: "Контекст модели".into(),
+                            status: "error".into(),
+                            detail: detail.into(),
+                            ..Default::default()
+                        })
+                        .to_string(),
+                    ));
+                }
+                continue;
+            }
             // An unsupported reasoning option must not disable every function.
             if first
                 && !stream.received
@@ -626,6 +802,19 @@ impl Target {
                         ));
                     }
                     continue;
+                }
+                Err(message)
+                    if !files.is_empty()
+                        && self.local()
+                        && (message.starts_with("HTTP 400.")
+                            || message.starts_with("HTTP 422.")) =>
+                {
+                    return Err(if payload["messages"].as_array().and_then(|m| m.last())
+                        .is_some_and(|m| m["content"].is_array()) {
+                        "Сервер отклонил изображение. Проверьте поддержку изображений у выбранной модели и размер контекста."
+                    } else {
+                        "Сервер отклонил сообщение с файлом. Попробуйте сократить документ или увеличить контекст модели."
+                    }.into());
                 }
                 result => result?,
             };
@@ -830,6 +1019,79 @@ mod tests {
         ] {
             assert!(endpoint(url).is_err());
         }
+    }
+
+    #[test]
+    fn attachment_retry_preserves_file_and_instruction() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut target = Target::default();
+        target.profile.url = format!("http://{}/v1", server.local_addr().unwrap());
+        target.profile.model = "demo".into();
+        let server = std::thread::spawn(move || {
+            for attempt in 0..4 {
+                let (mut socket, _) = server.accept().unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                }
+                let size = headers
+                    .lines()
+                    .find_map(|s| s.strip_prefix("Content-Length: "))
+                    .unwrap();
+                let mut bytes = vec![0; size.parse().unwrap()];
+                reader.read_exact(&mut bytes).unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let messages = body["messages"].as_array().unwrap();
+                assert_eq!(messages.len(), if attempt % 2 == 0 { 4 } else { 2 });
+                assert_eq!(messages[0]["content"], "Правило");
+                let prompt = messages.last().unwrap()["content"].as_str().unwrap();
+                assert!(prompt.contains("CODE-319") && prompt.contains("Вопрос"));
+                if attempt == 2 {
+                    let error = json!({"error":{"message":"request exceeds the available context size (2304 tokens)"}});
+                    write!(socket,"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\nevent: error\ndata: {error}\n\n").unwrap();
+                    continue;
+                }
+                let (status, data) = if attempt == 0 {
+                    (
+                        "400 Bad Request",
+                        json!({"error":"request (3016 tokens) exceeds the available context size (2304 tokens)"}),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        json!({"choices":[{"message":{"content":"Принято"}}]}),
+                    )
+                };
+                write!(socket,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{data}").unwrap();
+            }
+        });
+        let file = (
+            "note.txt".into(),
+            "data:text/plain;base64,Q09ERS0zMTk=".into(),
+        );
+        let result = target
+            .chat(
+                &[("a".into(), "b".into())],
+                "Вопрос",
+                std::slice::from_ref(&file),
+                "Правило",
+            )
+            .unwrap();
+        assert_eq!(result.0, "Принято");
+        let result = target
+            .complete_with(
+                &[("a".into(), "b".into())],
+                "Вопрос",
+                &[file],
+                "Правило",
+                Some(&mut |_| {}),
+                &Default::default(),
+                &mut |_, _| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(result.0, "Принято");
+        server.join().unwrap();
     }
 
     #[test]

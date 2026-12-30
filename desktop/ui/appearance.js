@@ -75,12 +75,81 @@ window.addEventListener("unhandledrejection", event => {
 
 window.addEventListener("contextmenu", event => event.preventDefault(), true);
 
+// Popovers sit outside the scrolling thread. Flip them near the window edges.
+function bindReplyActions(thread, menu) {
+  let trigger, tip;
+  function place(panel, anchor, above) {
+    const r = anchor.getBoundingClientRect();
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const x = above ? r.right - w : r.left;
+    const top = r.top - h - 4, bottom = r.bottom + 4;
+    const y = (above ? top >= 8 : bottom + h > innerHeight - 8) ? top : bottom;
+    panel.style.left = Math.max(8,Math.min(x,innerWidth-w-8))+"px";
+    panel.style.top = Math.max(8,Math.min(y,innerHeight-h-8))+"px";
+  }
+  function hideTip() {
+    if (tip?.isConnected) tip.hidePopover();
+    tip = null;
+  }
+  function showTip(e) {
+    const anchor = e.target.closest(".usage");
+    if (!anchor || anchor.contains(e.relatedTarget) || menu.matches(":popover-open")) return;
+    hideTip();
+    tip = anchor.querySelector(".usage-tip");
+    tip.showPopover();
+    place(tip,anchor,true);
+  }
+  for (const event of ["mouseover","focusin"]) thread.addEventListener(event,showTip);
+  for (const event of ["mouseout","focusout"]) thread.addEventListener(event,e=>{
+    const anchor = e.target.closest(".usage");
+    if (anchor && !anchor.contains(e.relatedTarget)) hideTip();
+  });
+  thread.addEventListener("click",e=>{
+    const button = e.target.closest(".reply-more");
+    if (button) trigger = button;
+  });
+  menu.addEventListener("beforetoggle",e=>{
+    const opening = e.newState === "open";
+    trigger?.setAttribute("aria-expanded",String(opening));
+    if (opening) hideTip();
+  });
+  const close = ()=>{
+    hideTip();
+    if (menu.matches(":popover-open")) menu.hidePopover();
+  };
+  function reposition() {
+    if (!tip && !menu.matches(":popover-open")) return;
+    const bounds = thread.getBoundingClientRect();
+    const align = (panel,anchor,above)=>{
+      const rect = anchor.getBoundingClientRect();
+      if (!anchor.isConnected || rect.bottom < bounds.top || rect.top > bounds.bottom) {
+        panel.hidePopover();
+        if (above) tip = null;
+      } else {
+        place(panel,anchor,above);
+      }
+    };
+    if (tip?.isConnected) align(tip,tip.parentElement,true);
+    if (trigger && menu.matches(":popover-open")) align(menu,trigger,false);
+  }
+  new ResizeObserver(reposition).observe(menu);
+  thread.addEventListener("scroll",reposition,{passive:true});
+  window.addEventListener("resize",reposition);
+  document.addEventListener("keydown",e=>{
+    if (e.key==="Escape" && (tip || menu.matches(":popover-open"))) {
+      e.preventDefault();
+      close();
+    }
+  });
+}
+
 // The Wasm UI mounts asynchronously. Bind once, after its controls exist.
 const mount = new MutationObserver(() => {
   const byId = id => document.getElementById(id);
   if (!byId("wall-file")) return;
   mount.disconnect();
-  setupDesktopWidgets();
+  bindReplyActions(document.querySelector(".chat .thread"),byId("reply-menu"));
+  if (document.querySelector(".pin-list")) window.setupDesktopWidgets?.();
   const settings=document.querySelector(".settings");
   // Keep the blocking wheel listener off the chat so WebView can scroll it natively.
   settings.addEventListener("wheel",scrollSettings,{passive:false});
@@ -145,10 +214,9 @@ const mount = new MutationObserver(() => {
     drop.style.cssText="left:"+((n*37)%109-13)+"%;width:"+(15+n*13%21)+"vmax;animation-duration:"+(17+n*7%16)+"s;animation-delay:-"+(n*8+5)+"s";
     pool.append(drop);
   }
-  byId("widgets-toggle").onclick=()=>byId("open-catalog").click();
   document.addEventListener("click", e=>{
-    for(const menu of document.querySelectorAll(".thinking, .location details")){
-      if(!menu.contains(e.target) || e.target.closest(".choices button,.place button")) menu.open=false;
+    for(const menu of document.querySelectorAll(".thinking, .location details, .tool-picker")){
+      if(!menu.contains(e.target) || e.target.closest(".choices button,.place button,.tool-mode,.tool-settings-link")) menu.open=false;
       const nested=menu.querySelector(".models");
       if(nested && (!menu.open || !e.target.closest(".models"))) nested.open=false;
     }
@@ -342,75 +410,6 @@ document.addEventListener("click",e=>{
   dialog.showModal();
 });
 
-// Mirror only the selected tiles. Their data and actions stay in the main view.
-function setupDesktopWidgets() {
-  const timers = new Map();
-  window.saveWidgetPosition = (index,x,y) => {
-    clearTimeout(timers.get(index));
-    timers.set(index,setTimeout(()=>localStorage["desktopPos"+index]=JSON.stringify([x,y]),150));
-  };
-  window.openDesktopWidget = index => document.querySelector('[data-open-widget="'+index+'"]').click();
-  const pins = new Map();
-  window.unpinDesktopWidget = index => pins.get(index)?.(false);
-  function attach(button) {
-    const index = Number(button.dataset.pin);
-    if(pins.has(index))return;
-    const key = "desktopPin"+index;
-    const tile = document.querySelector('.tile[data-widget="'+index+'"]');
-    if(!tile)return;
-    let channel, pending = false, previous;
-    const send = () => {
-      const content = tile.innerHTML;
-      if (!channel || content === previous) return;
-      previous = content;
-      channel.postMessage({content,css:document.querySelector('link[rel="stylesheet"]').href});
-    };
-    const observer = new MutationObserver(send);
-    const change = async (show, restore=false) => {
-      if (pending) return;
-      pending = true;
-      try {
-        if (show) {
-          channel = new BroadcastChannel("desktop-widget-"+index);
-          channel.onmessage = () => {
-            previous = null;
-            send();
-            observer.observe(tile,{childList:true,attributes:true,characterData:true,subtree:true});
-          };
-        }
-        const position = JSON.parse(localStorage["desktopPos"+index]||"null");
-        await window.__TAURI__.core.invoke("desktop_widget",{index,show,position});
-        localStorage[key] = show ? "1" : "0";
-        button.setAttribute("aria-pressed",String(show));
-        if (!restore) window.showNotice(show ? "Закреплено на рабочем столе Windows" : "Убрано с рабочего стола Windows");
-      } catch (e) {
-        window.showNotice("Виджет Windows · "+String(e));
-      } finally {
-        if (button.getAttribute("aria-pressed") !== "true") {
-          observer.disconnect();
-          channel?.close();
-        }
-        pending = false;
-      }
-    };
-    pins.set(index,change);
-    button.setAttribute("aria-pressed","false");
-    button.addEventListener("click",()=>change(button.getAttribute("aria-pressed") !== "true"));
-  }
-  let queue=Promise.resolve();
-  function sync(){
-    for(const button of document.querySelectorAll("[data-pin]")){
-      const index=Number(button.dataset.pin);
-      if(pins.has(index)) continue;
-      attach(button);
-      if(pins.has(index) && localStorage["desktopPin"+index]==="1")
-        queue=queue.then(()=>pins.get(index)(true,true));
-    }
-  }
-  new MutationObserver(sync).observe(document.querySelector(".pin-list"),{childList:true});
-  sync();
-}
-
 window.mateDialog = (title, initial, mode) => new Promise(resolve => {
   const box = document.createElement("dialog");
   box.className = "mate-dialog";
@@ -422,13 +421,15 @@ window.mateDialog = (title, initial, mode) => new Promise(resolve => {
   const input = box.querySelector("input"), help = box.querySelector("small");
   const cancel = box.querySelector("button"), submit = box.querySelector(".primary");
   const deleting = mode==="delete";
+  const access = mode==="access";
   box.querySelector("h3").textContent=title;
-  input.hidden=deleting;
+  input.hidden=deleting || access;
   input.value=initial;
   input.placeholder=mode==="list"?"Например, Покупки":"Название";
-  submit.textContent=deleting?"Удалить":mode==="list"?"Создать":"Сохранить";
+  submit.textContent=access?"Разрешить":deleting?"Удалить":mode==="list"?"Создать":"Сохранить";
   submit.classList.toggle("danger",deleting);
   help.textContent=deleting?"Это действие нельзя отменить.":"";
+  if(access) help.textContent="Полный доступ сохранится для этого чата даже после перезапуска, пока вы не смените режим. ИИ сможет без подтверждений использовать интернет, читать текст и создавать файлы за пределами выбранной папки, видеть экран и управлять ПК. Данные получит выбранная модель. Запрещённые инструменты и исключённые пути останутся закрыты.";
   let result=null;
   cancel.onclick=()=>box.close();
   box.onclick=e=>{if(e.target===box)box.close()};
@@ -436,7 +437,7 @@ window.mateDialog = (title, initial, mode) => new Promise(resolve => {
   box.querySelector("form").onsubmit=e=>{
     e.preventDefault();
     let value=input.value.trim();
-    if(!deleting && !value){
+    if(!input.hidden && !value){
       help.textContent="Введите название";
       help.className="error";input.focus();return;
     }
@@ -446,5 +447,5 @@ window.mateDialog = (title, initial, mode) => new Promise(resolve => {
   box.onclose=()=>{box.remove();resolve(result)};
   document.body.append(box);
   box.showModal();
-  if(deleting) cancel.focus(); else {input.focus();input.select()}
+  if(input.hidden) cancel.focus(); else {input.focus();input.select()}
 });

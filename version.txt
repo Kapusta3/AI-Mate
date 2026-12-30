@@ -1,2 +1,2 @@
-0.2.1
-Added tools support and reworked filesender for AI.
+0.3.0
+Modular architecture, offline Windows installers and separate Lite, Standard and Full update channels.

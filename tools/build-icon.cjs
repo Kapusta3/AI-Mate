@@ -55,4 +55,4 @@ const images=sizes.map((size,i)=>{
 const write=(file,data)=>fs.writeFileSync(path.join(__dirname,"..",file),data);
 write("desktop/icons/icon.ico",Buffer.concat([header,...images]));
 write("VRM-editor/assets/tray.png",png(64));
-write("desktop/icons/am.png",png(256));
+write("am.png",png(256));

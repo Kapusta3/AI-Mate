@@ -7,6 +7,37 @@ use std::{
 };
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
+#[test]
+fn module_report_matches_the_build() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_mate-desktop"));
+    let output = Command::new(exe).arg("--modules").output().unwrap();
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["speech"], exe.with_file_name("mate-tts.exe").is_file());
+    assert_eq!(report["documents"], cfg!(feature="documents"));
+    assert_eq!(report["memory"], cfg!(feature="sqlite") && exe.with_file_name("mate-memory.exe").is_file());
+    assert_eq!(report["assistant"], cfg!(feature="assistant"));
+    assert_eq!(report["windows"], cfg!(feature="windows"));
+    if !cfg!(feature="widgets") { assert_eq!(report["widgets"], false); }
+    assert_eq!(report["sqlite"], cfg!(feature="sqlite"));
+    assert_eq!(report["portraits"], cfg!(feature="portraits"));
+}
+
+#[test]
+fn executable_contains_complete_ui_module() {
+    use sha2::{Digest, Sha256};
+    let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/dist");
+    let index = fs::read_to_string(dist.join("index.html")).unwrap();
+    let module = index.split(['"', '\'']).find(|s| s.ends_with(".wasm")).unwrap();
+    let bytes = fs::read(dist.join(module.trim_start_matches('/'))).unwrap();
+    let expected = format!("{:x}", Sha256::digest(&bytes));
+    // Test the shipped executable, not the separate binary built for unit tests.
+    let result = Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
+        .arg("--check-ui").output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), expected);
+}
+
 // Check that WebView2 painted content without depending on the active theme.
 fn painted(hwnd: HWND) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
@@ -103,7 +134,7 @@ fn relaunch(launch: &mut Command, original: HWND) {
 #[test]
 #[ignore = "requires an isolated AI_MATE_PROJECT containing the built engine"]
 fn overlay_installation() {
-    use ai_mate_core::avatar;
+    use mate_avatar as avatar;
     let dir = std::path::PathBuf::from(std::env::var_os("AI_MATE_PROJECT").unwrap());
     assert!(dir.join("update-test-only").is_file());
     assert!(dir.join("scene.json").is_file());

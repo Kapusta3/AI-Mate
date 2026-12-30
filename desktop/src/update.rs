@@ -1,3 +1,4 @@
+use super::*;
 #[derive(Default)]
 struct Updater {
     status: String,
@@ -24,7 +25,7 @@ fn can_check(status: &str) -> bool {
 }
 
 #[tauri::command]
-fn updates(input: Input, app: tauri::AppHandle) -> Result<(String, bool, String)> {
+pub fn updates(input: Input, app: tauri::AppHandle) -> Result<(String, bool, String)> {
     let version = env!("CARGO_PKG_VERSION").to_string();
     let Some(dir) = update_dir() else {
         return Ok((version, false, "DISABLED".into()));

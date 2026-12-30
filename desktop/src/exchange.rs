@@ -7,7 +7,8 @@ use std::process::{Child, Command, Stdio};
 static PROCESS: Mutex<Option<Child>> = Mutex::new(None);
 #[tauri::command]
 pub fn stop() {
-    assistant_tools::cancel();
+    #[cfg(feature="assistant")]
+    mate_assistant::cancel();
     tts::stop();
     if let Some(c) = PROCESS.lock().unwrap().as_mut() {
         let _ = c.kill();
@@ -114,21 +115,29 @@ pub fn ask(
     req: Request,
     deltas: tauri::ipc::Channel<Reply>,
     voice: Voice,
+    mode: catalog::ApprovalMode,
 ) -> Result<(String, TokenUsage, Reasoning, Vec<Activity>, Vec<String>)> {
     let mut generated=Vec::new();
     let mut missing=false;
     let _busy = BUSY.try_lock().map_err(|_| "Уже выполняется запрос")?;
-    let mut runtime = assistant_tools::Runtime::new(&deltas, &req);
+    #[cfg(feature="assistant")]
+    let dispatch = |reply| deltas.send(reply).map_err(err);
+    #[cfg(feature="assistant")]
+    let mut runtime = assistant_tools::runtime(&dispatch, &req, mode);
+    #[cfg(not(feature="assistant"))]
+    let _ = mode;
     let mut speech = tts::Speech::start(voice);
     let mut reasoning = Reasoning::default();
     let mut started = None;
     let result = request(req, |part| {
         match &part {
+            #[cfg(feature="assistant")]
             Reply::ToolCall { name, arguments } => return Some(runtime.execute(name, arguments)),
             Reply::Generated { data } => {
                 if let Some(photo)=generated_photo(data){generated.push(photo)}else{missing=true}
                 return None;
             }
+            #[cfg(feature="assistant")]
             Reply::Activity { text } => runtime.native(text),
             Reply::Reasoning { text } => {
                 started.get_or_insert_with(Instant::now);
@@ -147,6 +156,7 @@ pub fn ask(
         let _ = deltas.send(part);
         None
     });
+    #[cfg(feature="assistant")]
     let result=result.map(|(answer,usage,summary)|(runtime.checked_answer(&answer),usage,summary));
     if reasoning.ms.is_none(){reasoning.ms=started.map(|t|t.elapsed().as_millis() as u64)}
     if let Some(speech) = speech {
@@ -160,16 +170,21 @@ pub fn ask(
         reasoning.text = summary;
     }
     let answer=if missing {format!("{answer}\n\nНе удалось получить изображение от Codex.")}else{answer};
-    Ok((answer, usage, reasoning, runtime.actions, generated))
+    #[cfg(feature="assistant")]
+    let actions = runtime.actions;
+    #[cfg(not(feature="assistant"))]
+    let actions = Vec::new();
+    Ok((answer, usage, reasoning, actions, generated))
 }
 pub fn prepare(target: Target) {
     if target.profile.codex {
         std::thread::spawn(move || {
             if let Ok(db) = Store::open() {
                 if let Ok(mut instruction) = super::instruction(&db) {
-                    memory::prepare(&mut instruction, !general::read(&db).no_context, "", false);
+                    let mut settings = general::read(&db);
+                    memory::prepare(&mut instruction, &mut settings, "", false);
                     let tools = assistant_tools::configure(
-                        &general::read(&db),
+                        &settings,
                         true,
                         false,
                         &mut instruction,

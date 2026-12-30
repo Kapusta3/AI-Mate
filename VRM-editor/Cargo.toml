@@ -1,6 +1,6 @@
 [package]
 name = "ai-mate"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 
@@ -39,3 +39,5 @@ strip = true
 version = '0.20'
 default-features = false
 features = ['wav', 'mp3', 'vorbis']
+
+[workspace]

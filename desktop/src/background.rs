@@ -75,8 +75,10 @@ fn library(dir: &Path, op: &str, name: &str, data: &str) -> Result<Value, String
 #[tauri::command]
 pub async fn background(op: String, name: String, data: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = super::avatar::root()?;
-        let app = root.parent().ok_or("Нет папки приложения")?;
+        let app = match std::env::var_os("AI_MATE_PROJECT").map(std::path::PathBuf::from) {
+            Some(root) if root.join("scene.json").is_file() => root.parent().ok_or("Нет папки приложения")?.to_owned(),
+            _ => super::modules::app_root()?,
+        };
         let dir = app.join("desktop/background");
         // Older installers only preserve assets/. Keep existing imports accessible
         // on the first run after upgrading with one of those installers.

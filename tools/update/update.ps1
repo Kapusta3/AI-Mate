@@ -4,6 +4,9 @@ $root = $PSScriptRoot
 . "$root\version-format.ps1"
 $channel = Get-Content -Raw -LiteralPath "$root\channel.json" | ConvertFrom-Json
 $repo = $channel.repository
+$edition = if ($channel.edition) { $channel.edition } else { 'Full' }
+if ($edition -cnotin 'Full','Lite','Standard') { throw 'Unknown edition' }
+$suffix = if ($edition -eq 'Full') { '' } else { "-$edition" }
 if ($repo -notmatch '^[\w-]+/[\w.-]+$') { return }
 $cache = Join-Path $root '.updates'
 $id = [guid]::NewGuid().ToString('N')
@@ -56,6 +59,7 @@ function Preserve-Data {
         & "$env:SystemRoot\System32\robocopy.exe" "$root\assets\background" "$next\desktop\background" /E /XJ /R:0 /W:0 /XC /XN /XO > $null
         if ($LASTEXITCODE -ge 8) { throw 'Cannot migrate backgrounds' }
     }
+    if ($edition -ne 'Full') { return }
     foreach ($name in 'scene.json','config.json','engine.json','editor-settings.json') {
         if (Test-Path -LiteralPath "$root\VRM-editor\$name") {
             Copy-Item -LiteralPath "$root\VRM-editor\$name" -Destination "$next\VRM-editor" -Force
@@ -66,18 +70,18 @@ function Preserve-Data {
 try {
     $parent = Get-Process -Id $ParentId
     [void][IO.Directory]::CreateDirectory($stage)
-    Download-Asset '' latest.json 6
-    $manifest = Get-Content -Raw -LiteralPath "$stage\latest.json" | ConvertFrom-Json
+    Download-Asset '' "latest$suffix.json" 6
+    $manifest = Get-Content -Raw -LiteralPath "$stage\latest$suffix.json" | ConvertFrom-Json
     $version = [string]$manifest.version
     if ((Compare-MateVersion $version $Current) -le 0) { [Console]::WriteLine('CURRENT'); return }
     $hash = $manifest.sha256
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
     $rsa.FromXmlString([IO.File]::ReadAllText("$root\public.xml"))
-    $bytes = [Text.Encoding]::UTF8.GetBytes("$repo|$version|$hash")
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$repo$suffix|$version|$hash")
     if (!$rsa.VerifyData($bytes, 'SHA256', [Convert]::FromBase64String($manifest.signature))) {
         throw 'Invalid release signature'
     }
-    $file = 'AI-Mate-Windows-x64.zip'
+    $file = "AI-Mate-Windows-x64$suffix.zip"
     $size = [long]$manifest.size
     $archive = Join-Path $cache $file
     [Console]::WriteLine("VERIFY $version")
@@ -101,8 +105,10 @@ try {
     Preserve-Data
     $reply = '{"method":"status"}' | & "$next\mate-desktop.exe" --core | Out-String
     if ($LASTEXITCODE -or ($reply | ConvertFrom-Json).result -ne 'ready') { throw 'Core check failed' }
-    & "$next\VRM-editor\ai-mate.exe" --project "$next\VRM-editor" --validate | Out-Null
-    if ($LASTEXITCODE) { throw 'Editor check failed' }
+    if ($edition -eq 'Full') {
+        & "$next\VRM-editor\ai-mate.exe" --project "$next\VRM-editor" --validate | Out-Null
+        if ($LASTEXITCODE) { throw 'Editor check failed' }
+    }
 
     [Console]::WriteLine('INSTALL')
     if (!$parent.WaitForExit(15000)) { throw 'Client still running' }

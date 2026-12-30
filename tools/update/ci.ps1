@@ -27,4 +27,6 @@ $links = @{
 foreach ($entry in $links.GetEnumerator()) {
     New-Item -ItemType Junction -Path "$base\$($entry.Key)" -Target $entry.Value | Out-Null
 }
-./build.ps1
+foreach ($edition in 'Lite','Standard','Full') {
+    ./build.ps1 -Edition $edition
+}

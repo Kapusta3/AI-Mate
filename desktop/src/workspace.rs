@@ -1,212 +1,50 @@
 use super::*;
-use avatar::{Command, Scene};
-use base64::Engine;
+mod scene;
+mod voice;
+#[cfg(feature="windows")]
+use mate_windows::media;
+#[cfg(feature="assistant")]
+pub use scene::react;
+pub use scene::{scene, smile_after_reply, speaker};
 use serde_json::{json, Value};
 use tauri::Manager;
-static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
-pub fn mouth() -> Option<avatar::Mouth> {
-    let scene = SCENE.lock().ok()?.clone()?;
-    avatar::Mouth::connect(&scene)
-}
-pub fn smile_after_reply() {
-    let active = SCENE.lock().ok().and_then(|scene| scene.clone());
-    if let Some(actor) = active.filter(|s| s.visible && !s.id.is_empty()) {
-        std::thread::spawn(move || {
-            if let Err(error) = actor.run(Command::Smile) {
-                shell::report(error);
-            }
-        });
-    }
-}
-pub fn scene(cmd: Command, id: &str) -> Result<Scene> {
-    let mut guard = SCENE.lock().map_err(err)?;
-    let mut s = if matches!(cmd, Command::Choose(_) | Command::Disable) {
-        avatar::poll(guard.as_ref(), true)?
-    } else {
-        guard.clone().unwrap_or_default()
-    };
-    let cmd = if matches!(cmd, Command::Toggle) && s.visible {
-        Command::Disable
-    } else {
-        cmd
-    };
-    let id = if id.is_empty() {
-        s.id.clone()
-    } else {
-        id.into()
-    };
-    s.select(&id);
-    let remember_visibility =
-        matches!(cmd, Command::Disable | Command::Choose(_) | Command::Toggle);
-    let chosen = match &cmd {
-        Command::Choose(file) => Some(file.clone()),
-        _ => None,
-    };
-    let mut result = match cmd {
-        Command::Refresh => avatar::poll(guard.as_ref(), true),
-        other => s.run(other),
-    }?;
-    if let Some(file) = chosen {
-        result.select_file(&file)
-    } else {
-        result.select(&id);
-        if !result.visible && !result.all_hidden() {
-            result.select("")
-        }
-    }
-    for message in &result.diagnostics {
-        if s.session != result.session || !s.diagnostics.contains(message) {
-            shell::report(message.clone());
-        }
-    }
-    if remember_visibility {
-        tts::stop();
-        if let Err(e) =
-            Store::open().and_then(|db| db.set_disabled(result.all_hidden()).map_err(err))
-        {
-            shell::report(e)
-        }
-    }
-    shell::set_actor((!result.id.is_empty()).then_some(result.visible));
-    *guard = Some(result.clone());
-    Ok(result)
-}
-pub fn react(kind:&str,arg:&str)->Result<String>{
-    let s=SCENE.lock().map_err(err)?.clone().ok_or("Включите персонажа")?;
-    s.react(kind,arg)
-}
-fn media_status(session:&windows::Media::Control::GlobalSystemMediaTransportControlsSession)->Result<Value>{
-    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
-    let props=session.TryGetMediaPropertiesAsync().and_then(|v|v.get()).map_err(err)?;
-    let playing=session.GetPlaybackInfo().and_then(|p|p.PlaybackStatus()).map_err(err)?==Status::Playing;
-    let timeline=session.GetTimelineProperties().ok();
-    Ok(json!({"playing":playing,"track":props.Title().map_err(err)?.to_string(),"artist":props.Artist().map_err(err)?.to_string(),"album":props.AlbumTitle().map_err(err)?.to_string(),
-        "position_sec":timeline.as_ref().and_then(|v|v.Position().ok()).map(|v|v.Duration/10000000),
-        "duration_sec":timeline.and_then(|v|v.EndTime().ok()).map(|v|v.Duration/10000000)}))
-}
-pub fn media(cmd: &str) -> Result<Value> {
-    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
-    let session = Manager::RequestAsync()
-        .map_err(err)?
-        .get()
-        .map_err(err)?
-        .GetCurrentSession()
-        .map_err(|_|"Нет активного плеера Windows. Для выбора песни используйте play_music.".to_string())?;
-    if let Some(action)=cmd.strip_prefix("assistant:"){
-        let accepted=match action{
-            "play"|"resume"=>session.TryPlayAsync(),
-            "stop"=>session.TryStopAsync(),
-            "pause"=>session.TryPauseAsync(),
-            "next"=>session.TrySkipNextAsync(),
-            "prev"=>session.TrySkipPreviousAsync(),
-            "status"=>return media_status(&session),
-            _=>return Err("Неизвестная команда плеера".into())
-        }.map_err(err)?.get().map_err(err)?;
-        if !accepted{return Err("Плеер отклонил команду".into())}
-        std::thread::sleep(std::time::Duration::from_millis(450));
-        let status=media_status(&session)?;
-        if matches!(action,"resume"|"play"|"pause"|"stop") && status["playing"]!=matches!(action,"resume"|"play"){
-            return Err("Плеер не подтвердил изменение состояния".into())
-        }
-        return Ok(status)
-    }
-    match cmd {
-        "prev" => {
-            session
-                .TrySkipPreviousAsync()
-                .map_err(err)?
-                .get()
-                .map_err(err)?;
-        }
-        "play" => {
-            session
-                .TryTogglePlayPauseAsync()
-                .map_err(err)?
-                .get()
-                .map_err(err)?;
-        }
-        "next" => {
-            session
-                .TrySkipNextAsync()
-                .map_err(err)?
-                .get()
-                .map_err(err)?;
-        }
-        _ => (),
-    }
-    let p = session
-        .TryGetMediaPropertiesAsync()
-        .map_err(err)?
-        .get()
-        .map_err(err)?;
-    let cover = (|| -> Option<String> {
-        use windows::Storage::Streams::DataReader;
-        let stream = p.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
-        let size = stream.Size().ok()?;
-        if size == 0 || size > 4_000_000 {
-            return None;
-        }
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-        let mut bytes = vec![0; reader.LoadAsync(size as u32).ok()?.get().ok()? as usize];
-        reader.ReadBytes(&mut bytes).ok()?;
-        let img = image::load_from_memory(&bytes).ok()?.thumbnail(240, 240);
-        let mut out = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut out, image::ImageFormat::Png).ok()?;
-        Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(out.into_inner())
-        ))
-    })();
-    Ok(
-        json!({"playing":session.GetPlaybackInfo().and_then(|p|p.PlaybackStatus()).is_ok_and(|s|s==windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing),"name":format!("{}\n{}",p.Title().map_err(err)?,p.Artist().map_err(err)?),"cover":cover}),
-    )
-}
 fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
-    let db = Store::open()?;
+    match a.op.as_str() {
+        "scene" | "portrait" => return scene::run(a, app),
+        op if op.starts_with("voice_") => return voice::run(a),
+        _ => {}
+    }
     let text = a.text;
     Ok(match a.op.as_str() {
         "source" => {
-            let url=tauri::Url::parse(&text).map_err(err)?;
-            if url.scheme()!="https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some(){return Err("Нужна ссылка HTTPS".into())}
-            general::open(&general::read(&db),url.as_str())?;
-            json!(true)
-        }
-        "voice_install" => json!(tts::install()?),
-        "voice_list" => json!(tts::custom_files().map_err(err)?),
-        "voice_import" => json!(tts::import_voice().map_err(err)?),
-        "voice_folder" => {
-            std::process::Command::new("explorer.exe").arg(tts::voice_dir().map_err(err)?).spawn().map_err(err)?;
-            json!(true)
-        }
-        "voice_toggle" => {
-            let mut settings = general::read(&db);
-            if !settings.voice.enabled && !tts::installed() {
-                return Ok(Value::Null);
+            let url = tauri::Url::parse(&text).map_err(err)?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err("Нужна ссылка HTTPS".into());
             }
-            settings.voice.enabled = !settings.voice.enabled;
-            general::save(&db, &settings)?;
-            json!(settings.voice.enabled)
-        }
-        "voice_preview" | "voice_read" => {
-            let mut voice = a.prefs.ok_or("Нет настроек голоса")?.general.voice;
-            voice.enabled = true;
-            if let Some(speech) = tts::Speech::start(voice) {
-                speech.finish(if a.op == "voice_read" { &text } else { "Привет! Теперь я могу говорить. Как прошёл твой день?" });
-            }
+            general::open(&general::read(&Store::open()?), url.as_str())?;
             json!(true)
         }
-        "tool_folder" => json!(rfd::FileDialog::new().set_title("Разрешённая папка").pick_folder().map(|p|p.to_string_lossy().to_string())),
+        "tool_folder" => json!(rfd::FileDialog::new()
+            .set_title("Разрешённая папка")
+            .pick_folder()
+            .map(|p| p.to_string_lossy().to_string())),
         "index_files" | "search_files" => json!(general::search(
             &a.prefs.ok_or("Нет настроек")?.general,
             &text,
             a.op == "index_files"
         )?),
         "prefs" => {
+            let db = Store::open()?;
             if let Some(p) = a.prefs {
                 if p.name.trim().is_empty() {
                     return Err("Укажите имя".into());
                 }
                 general::save(&db, &p.general)?;
+                #[cfg(feature="windows")]
                 if p.auto != autostart::configure(None).map_err(err)? {
                     autostart::configure(Some(p.auto)).map_err(err)?;
                 }
@@ -216,9 +54,9 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 db.set_close_mode(history::CloseMode::ALL[p.close.min(2) as usize])
                     .map_err(err)?;
                 let (old_name, _) = personality(&db)?;
-                let template = name_template(&name_template(&p.instruction, &old_name), p.name.trim());
-                db.save_companion(p.name.trim(), &template)
-                    .map_err(err)?;
+                let template =
+                    name_template(&name_template(&p.instruction, &old_name), p.name.trim());
+                db.save_companion(p.name.trim(), &template).map_err(err)?;
             }
             let (scale, collapsed, reactions) = db.preferences();
             let (name, instruction) = personality(&db)?;
@@ -230,11 +68,15 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 collapsed,
                 reactions,
                 smile: db.smile().map_err(err)?,
+                #[cfg(not(feature="windows"))]
+                auto: false,
+                #[cfg(feature="windows")]
                 auto: autostart::configure(None).unwrap_or_default(),
                 close: db.close_mode() as u8
             })
         }
         "rename" | "delete" => {
+            let db = Store::open()?;
             if a.op == "delete" {
                 db.delete(a.id).map_err(err)?;
             } else {
@@ -242,7 +84,19 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }
             json!(db.list().map_err(err)?)
         }
+        "chat_approval" => {
+            let db = Store::open()?;
+            let id = db
+                .set_approval_mode(a.id, a.approval_mode, &text)
+                .map_err(err)?;
+            if a.id == 0 {
+                json!(page(&db, db.load(id)?)?)
+            } else {
+                Value::Null
+            }
+        }
         "draft" => {
+            let db = Store::open()?;
             let mut c = if a.id == 0 {
                 Chat::default()
             } else {
@@ -254,7 +108,10 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
         }
         "copy" | "dots" | "gmail" | "outlook" | "storage" | "cleanup" => {
             if matches!(a.op.as_str(), "copy" | "dots") && !text.is_empty() {
-                clipboard_win::set_clipboard_string(&text).map_err(err)?;
+                #[cfg(feature="windows")]
+                mate_windows::copy(&text)?;
+                #[cfg(not(feature="windows"))]
+                return Err("Интеграции Windows отключены".into());
             }
             let url = match a.op.as_str() {
                 "dots" => "https://chatgpt.com/dots/",
@@ -275,11 +132,12 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 _ => "",
             };
             if !url.is_empty() {
-                general::open(&general::read(&db), url)?;
+                general::open(&general::read(&Store::open()?), url)?;
             }
             json!(true)
         }
         "desk" => {
+            let db = Store::open()?;
             if let Some(d) = a.board {
                 db.save_desktop(serde_json::to_string(&d).map_err(err)?)
                     .map_err(err)?;
@@ -290,9 +148,13 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }
         }
         "cities" => feeds::cities(&text).ok_or("Не удалось загрузить список городов")?,
-        "widget_files" => desktop_widgets::files()?,
+        #[cfg(not(feature="widgets"))]
+        "widget_files" => json!({}),
+        #[cfg(feature="widgets")]
+        "widget_files" => mate_widgets::files(&modules::app_root()?)?,
+        #[cfg(feature="widgets")]
         "save_card" => {
-            desktop_widgets::save_card(&a.arg, &text)?;
+            mate_widgets::save_card(&modules::app_root()?, &a.arg, &text)?;
             json!(true)
         }
         "ss14" => feeds::ss14().ok_or("Основной и резервный хабы SS14 недоступны")?,
@@ -330,8 +192,9 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
             }) {
                 return Err("Проверьте валютную пару".into());
             }
-            json!(feeds::history(&x,&y,n))
+            json!(feeds::history(&x, &y, n))
         }
+        #[cfg(feature="windows")]
         "media" => json!(media(&text).map_err(|_| "Нет активного плеера")?),
         "notify" => {
             let w = app.get_window("main").ok_or("Нет окна")?;
@@ -339,51 +202,6 @@ fn run(a: Input, app: tauri::AppHandle) -> Result<Value> {
                 unsafe { shell::balloon(w.hwnd().map_err(err)?.0 as _, text) },
                 shell::Action::Notified(true)
             ))
-        }
-        "scene" => {
-            let cmd = match a.arg.as_str() {
-                "enable" => {
-                    let s = scene(Command::Launch, "")?;
-                    let file = if s.models.contains(&a.config.model) {
-                        a.config.model
-                    } else {
-                        s.models.first().cloned().ok_or("В библиотеке нет VRM")?
-                    };
-                    Command::Choose(file)
-                }
-                "launch" => Command::Launch,
-                "editor" => Command::Editor,
-                "toggle" => Command::Toggle,
-                "disable" => Command::Disable,
-                "smile" => Command::Smile,
-                "choose" => Command::Choose(a.config.model),
-                "rename" => Command::Rename(a.config.name),
-                _ => Command::Refresh,
-            };
-            let s = scene(cmd, &text)?;
-            json!(SceneInfo {
-                actors: s
-                    .actors
-                    .iter()
-                    .map(|x| (x.id.clone(), x.to_string()))
-                    .collect(),
-                id: s.id,
-                models: s.models,
-                file: s.file,
-                visible: s.visible,
-                editor: s.editor_open
-            })
-        }
-        "portrait" => {
-            if !SCENE
-                .lock()
-                .map_err(err)?
-                .as_ref()
-                .is_some_and(|s| s.models.contains(&text))
-            {
-                return Err("Модель не найдена".into());
-            }
-            json!(thumbnail(&text, &app.path().app_cache_dir().map_err(err)?)?)
         }
         "exit" => {
             shell::exit(&app, true);
@@ -398,11 +216,9 @@ pub async fn workspace(input: Input, app: tauri::AppHandle) -> Result<Value> {
         tts::stop();
         return Ok(json!(true));
     }
-    if input.op == "voice_installed" {
-        return Ok(json!(tts::installed()));
-    }
+    #[cfg(feature="windows")]
     if input.op == "system" {
-        return tauri::async_runtime::spawn_blocking(crate::sensors::sample)
+        return tauri::async_runtime::spawn_blocking(mate_windows::sensors::sample)
             .await
             .map_err(err);
     }
@@ -415,43 +231,4 @@ pub async fn workspace(input: Input, app: tauri::AppHandle) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || run(input, app))
         .await
         .map_err(err)?
-}
-
-fn thumbnail(file: &str, cache: &std::path::Path) -> Result<String> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let root = avatar::root()?.join("assets").canonicalize().map_err(err)?;
-    let path = root.join(file).canonicalize().map_err(err)?;
-    if !path.starts_with(root) {
-        return Err("Нет портрета".into());
-    }
-    let meta = path.metadata().map_err(err)?;
-    let mut hash = DefaultHasher::new();
-    (path, meta.len(), meta.modified().map_err(err)?).hash(&mut hash);
-    let png = cache.join(format!("portrait-v2-{:x}.png", hash.finish()));
-    let encode = |bytes: Vec<u8>| {
-        format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        )
-    };
-    if let Ok(bytes) = fs::read(&png) {
-        return Ok(encode(bytes));
-    }
-    // Limit memory use for large textured VRMs. Cached images bypass this queue.
-    static RENDER: Mutex<()> = Mutex::new(());
-    let _lock = RENDER.lock().map_err(err)?;
-    if let Ok(bytes) = fs::read(&png) {
-        return Ok(encode(bytes));
-    }
-    let image = portrait::load_pixels(file).ok_or("Нет портрета")?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(err)?;
-    let bytes = out.into_inner();
-    let tmp = png.with_extension("tmp");
-    if fs::create_dir_all(cache).is_ok() && fs::write(&tmp, &bytes).is_ok() {
-        let _ = fs::rename(tmp, png);
-    }
-    Ok(encode(bytes))
 }

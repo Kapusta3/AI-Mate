@@ -5,6 +5,15 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+fn start_core() -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
+        .arg("--core")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
 #[test]
 fn desktop_receives_delta_before_http_response_ends() {
     check_chat_request(
@@ -76,12 +85,7 @@ fn check_chat_request(memory: &str, expected_user: &'static str) {
         )
         .unwrap();
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
-        .arg("--core")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start_core();
     let request = json!({
         "method":"converse", "chat":0, "history":[], "text":"Тест",
         "memory":memory, "instruction":"Отвечай кратко.",
@@ -103,7 +107,8 @@ fn check_chat_request(memory: &str, expected_user: &'static str) {
     assert_eq!(
         replies.next().unwrap(),
         json!({
-            "result":"answer","text":"Тест","answer":"Привет мир!","tokens":4,"reasoning_tokens":0
+            "result":"answer","text":"Тест","answer":"Привет мир!","tokens":4,"reasoning_tokens":0,
+            "model_requests":1
         })
     );
     provider.join().unwrap();
@@ -112,12 +117,7 @@ fn check_chat_request(memory: &str, expected_user: &'static str) {
 
 #[test]
 fn core_round_trip() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
-        .arg("--core")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start_core();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
     for (request, expected) in [
@@ -242,12 +242,7 @@ fn streamed_and_json_tool_calls_round_trip() {
             }
         }
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mate-desktop"))
-        .arg("--core")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start_core();
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap())
         .lines()
@@ -263,6 +258,7 @@ fn streamed_and_json_tool_calls_round_trip() {
     let response = lines.next().unwrap();
     assert_eq!(response["answer"], "Четыре");
     assert_eq!(response["tokens"], 10);
+    assert_eq!(response["model_requests"], 3);
     provider.join().unwrap();
     assert!(child.wait().unwrap().success());
 }

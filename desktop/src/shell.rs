@@ -1,6 +1,6 @@
 use crate::{
     avatar,
-    history::{CloseMode, Store},
+    history::CloseMode, Store,
 };
 use tauri::Manager;
 type WindowId = ();
@@ -60,6 +60,8 @@ pub fn take_notices() -> Vec<String> {
 }
 pub fn exit(app: &tauri::AppHandle, all: bool) {
     crate::stop();
+    crate::tts::shutdown();
+    crate::memory::shutdown();
     if all {
         let _ = avatar::close_overlay();
     }
@@ -105,7 +107,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    if std::env::var_os("AI_MATE_PREVIEW").is_none() {
+    if std::env::var_os("AI_MATE_PREVIEW").is_none() && avatar::available() {
         std::thread::spawn(move || {
             let result = crate::workspace::scene(avatar::Command::Launch, "").and_then(|s| {
                 if background && s.all_hidden() && !Store::open()?.disabled_by_client() {

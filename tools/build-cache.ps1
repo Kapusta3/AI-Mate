@@ -17,11 +17,13 @@ function Invoke-MateBuild([scriptblock]$Build) {
         $env:TEMP = $env:TMP = $scratch
         # Cargo's own cleaner checks its cache tag and takes the build lock.
         if (Test-Path -LiteralPath "$target\CACHEDIR.TAG") {
+            $limit = 10
+            if ($env:AI_MATE_CACHE_GIB -match '^[1-9][0-9]{0,3}$') { $limit = [int]$env:AI_MATE_CACHE_GIB }
             $bytes = 0L
             foreach ($file in ([IO.DirectoryInfo]$target).EnumerateFiles('*', 'AllDirectories')) {
                 $bytes += $file.Length
-                if ($bytes -gt 10GB) {
-                    Write-Host "Cleaning compiler cache over 10 GiB: $target"
+                if ($bytes -gt ($limit * 1GB)) {
+                    Write-Host "Cleaning compiler cache over $limit GiB: $target"
                     cargo clean --target-dir $target
                     if ($LASTEXITCODE) { throw 'Cargo cache cleanup failed' }
                     break

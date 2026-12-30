@@ -1,0 +1,20 @@
+[package]
+name = "mate-avatar"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+portraits = ["dep:glam", "dep:gltf", "dep:image", "dep:rand"]
+
+[dependencies]
+serde_json = "1"
+unicode-segmentation = "1"
+glam = { version = "0.30", optional = true }
+gltf = { optional = true, version = "1.4", default-features = false, features = ["utils", "extensions"] }
+image = { optional = true, version = "0.25", default-features = false, features = ["png","jpeg","bmp","webp","gif"] }
+rand = { version = "0.9", optional = true }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

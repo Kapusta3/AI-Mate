@@ -1,5 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Package')]
 param(
+    [ValidateSet('Session','Lite','Standard','Full')][string]$Edition = 'Full',
+    [ValidateSet('assistant','windows','widgets')][string[]]$Without = @(),
     [Parameter(ParameterSetName='Package')][switch]$DebugClient,
     [Parameter(ParameterSetName='Package')][string]$OutputDirectory,
     [Parameter(ParameterSetName='Development')][switch]$Development
@@ -11,11 +13,15 @@ $release = !$Development -and !$DebugClient
 $profile = if ($release) { 'release' } else { 'debug' }
 $bin = Join-Path $desktop "target\$profile"
 
+. "$PSScriptRoot\tools\editions.ps1"
+$spec = Get-MateEdition $Edition $Without
+$full = $spec.Editor
+if ($spec.Folder) { $bin = Join-Path $bin $spec.Folder }
 Write-Host "[1/3] Building client and UI ($profile)"
-& "$desktop\preview.ps1" -BuildOnly -Release:$release
-Write-Host '[2/3] Building VRM editor and overlay'
+& "$desktop\preview.ps1" -BuildOnly -Release:$release -Edition $Edition -Without $Without
+Write-Host "[2/3] Preparing $Edition components"
 if ($Development) {
-    & "$editor\build-windows.ps1" -Development
+    if ($full) { & "$editor\build-windows.ps1" -Development }
     Write-Host "[3/3] Ready: $bin\mate-desktop.exe"
     return
 }
@@ -27,64 +33,69 @@ $package = Join-Path $stage 'AI Mate'
 $engine = Join-Path $package 'VRM-editor'
 $pending = Join-Path $stage 'package.zip'
 $name = if ($release) { 'AI-Mate-Windows-x64.zip' } else { 'AI-Mate-Windows-x64-debug.zip' }
+if ($spec.Folder) { $name = $name.Replace(".zip", "-$($spec.Folder).zip") }
 $archive = Join-Path $dist $name
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 try {
-    & "$editor\build-windows.ps1" -PackageDirectory $engine
+    if ($full) { & "$editor\build-windows.ps1" -PackageDirectory $engine }
     Copy-Item -LiteralPath "$PSScriptRoot\version.txt" -Destination $package
-    if ($release -and $env:GITHUB_REPOSITORY) {
+    if ($Edition -ne "Session" -and !$Without.Count -and $release -and $env:GITHUB_REPOSITORY) {
         Copy-Item "$PSScriptRoot\tools\update\update.ps1","$PSScriptRoot\tools\update\version-format.ps1","$PSScriptRoot\tools\update\public.xml" -Destination $package
-        @{repository=$env:GITHUB_REPOSITORY} | ConvertTo-Json | Set-Content "$package\channel.json" -Encoding ascii
+        @{repository=$env:GITHUB_REPOSITORY;edition=$Edition} | ConvertTo-Json | Set-Content "$package\channel.json" -Encoding ascii
     }
     New-Item -ItemType Directory -Path "$package\assets" -Force | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse
-    New-Item -ItemType Directory -Force -Path "$package\voices" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot\voices\LICENSE" -Destination "$package\voices"
-    Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
-        Copy-Item -Destination "$package\voices"
-    foreach ($voice in 'mita.json','sleepy_mita.json','P12.json') {
-        if (!(Test-Path -LiteralPath "$package\voices\$voice" -PathType Leaf)) {
-            throw "Missing shared voice: $voice"
+    foreach ($worker in $spec.Workers) {
+        Copy-Item -LiteralPath "$bin\$worker.exe" -Destination $package
+    }
+    if ($spec.Workers -contains 'mate-memory') { Copy-Item -LiteralPath "$PSScriptRoot\assets\memory" -Destination "$package\assets" -Recurse }
+    if ($full) {
+        New-Item -ItemType Directory -Force -Path "$package\voices" | Out-Null
+        Copy-Item -LiteralPath "$PSScriptRoot\voices\LICENSE" -Destination "$package\voices"
+        Get-ChildItem -LiteralPath "$PSScriptRoot\voices" -File -Filter '*.json' |
+            Where-Object BaseName -Match '^(?:[FM][1-5]|mita|sleepy_mita|P12)$' |
+            Copy-Item -Destination "$package\voices"
+        foreach ($voice in 'mita.json','sleepy_mita.json','P12.json') {
+            if (!(Test-Path -LiteralPath "$package\voices\$voice" -PathType Leaf)) {
+                throw "Missing shared voice: $voice"
+            }
         }
     }
-    # Keep the source tree usable without shipping build caches, credentials or test profiles.
-    foreach ($dir in 'core','desktop\src','desktop\ui\src','desktop\icons','desktop\background','desktop\widgets\native','VRM-editor\native') {
-        $target = Join-Path $package $dir
-        New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $dir) -Destination $target -Recurse
-    }
-    foreach ($dir in 'desktop','desktop\ui','VRM-editor') {
-        foreach ($file in 'Cargo.toml','Cargo.lock') {
-            Copy-Item -LiteralPath "$PSScriptRoot\$dir\$file" -Destination "$package\$dir"
-        }
-    }
-    Get-ChildItem -LiteralPath "$desktop\ui" -File | Where-Object Extension -In '.html','.js','.css','.svg' |
-        Copy-Item -Destination "$package\desktop\ui"
-    Get-ChildItem -LiteralPath "$desktop\widgets" -File | Where-Object Extension -In '.js','.md' |
-        Copy-Item -Destination "$package\desktop\widgets"
-    New-Item -ItemType Directory -Path "$package\desktop\widgets\custom" -Force | Out-Null
-    foreach ($file in 'README.md','desktop\build.rs','desktop\app.manifest','desktop\tauri.conf.json','VRM-editor\build.rs','VRM-editor\windows.rc','VRM-editor\README.md','VRM-editor\start-hidden.vbs') {
-        Copy-Item -LiteralPath "$PSScriptRoot\$file" -Destination "$package\$file"
-    }
-    foreach ($file in 'desktop\widgets\ss14.js','desktop\widgets\native\widgets.js','desktop\ui\index.html','core\lib.rs','VRM-editor\native\main.rs') {
-        if (!(Test-Path -LiteralPath "$package\$file")) { throw "Missing application source: $file" }
+    New-Item -ItemType Directory -Force -Path "$package\desktop\widgets\custom" | Out-Null
+    Copy-Item -LiteralPath "$desktop\background" -Destination "$package\desktop" -Recurse
+    if ($spec.Features -contains 'widgets') {
+        Get-ChildItem "$desktop\widgets" -File -Filter '*.js' | Copy-Item -Destination "$package\desktop\widgets"
     }
     foreach ($item in 'mate-desktop.exe', 'WebView2Loader.dll') {
         Copy-Item -LiteralPath (Join-Path $bin $item) -Destination $package
     }
 
     Write-Host '[3/3] Checking client and editor before packaging'
-    foreach ($item in 'scene.json','config.json','engine.json','sdk\python\frame.py','sdk\python\ai_mate.py','runtime\python\python.exe','mods','assets') {
-        if (!(Test-Path -LiteralPath (Join-Path $engine $item))) { throw "Missing editor component: $item" }
+    if ($full) {
+        foreach ($item in 'scene.json','config.json','engine.json','sdk\python\frame.py','sdk\python\ai_mate.py','runtime\python\python.exe','mods','assets') {
+            if (!(Test-Path -LiteralPath (Join-Path $engine $item))) { throw "Missing editor component: $item" }
+        }
+        $config = Get-Content -LiteralPath "$engine\engine.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($config.api -eq $false) { throw 'VRM-editor/engine.json disables the local client API.' }
     }
-    $config = Get-Content -LiteralPath "$engine\engine.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($config.api -eq $false) { throw 'VRM-editor/engine.json disables the local client API.' }
+    $report = & "$package\mate-desktop.exe" --modules | ConvertFrom-Json
+    if ($LASTEXITCODE -or $report.speech -ne ($spec.Workers -contains 'mate-tts') -or
+        $report.memory -ne ($spec.Workers -contains 'mate-memory') -or
+        $report.assistant -ne ($spec.Features -contains 'assistant') -or
+        $report.windows -ne ($spec.Features -contains 'windows') -or
+        $report.widgets -ne ($spec.Features -contains 'widgets') -or
+        $report.sqlite -ne ($spec.Features -contains 'sqlite') -or
+        $report.documents -ne ($spec.Features -contains 'documents') -or
+        $report.portraits -ne ($spec.Features -contains 'portraits')) {
+        throw "Unexpected modules in $Edition build"
+    }
     $reply = '{"method":"status"}' | & "$package\mate-desktop.exe" --core | Out-String
     if ($LASTEXITCODE -ne 0 -or ($reply | ConvertFrom-Json).result -ne 'ready') {
         throw 'Client core failed its startup check.'
     }
-    & "$engine\ai-mate.exe" --project $engine --validate | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'Editor validation failed.' }
+    if ($full) {
+        & "$engine\ai-mate.exe" --project $engine --validate | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Editor validation failed.' }
+    }
     [IO.Compression.ZipFile]::CreateFromDirectory($package, $pending, 'Optimal', $true)
     if ([IO.File]::Exists($archive)) {
         [IO.File]::Replace($pending, $archive, (Join-Path $stage 'previous.zip'))

@@ -3,11 +3,11 @@ use leptos::prelude::*;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-#[path = "../../src/api.rs"]
-mod api;
+use mate_contracts as api;
 use api::*;
 mod chat;
-#[path = "../../widgets/native/desk.rs"]
+mod reply;
+#[path = "../../../modules/widgets/ui/desk.rs"]
 mod desk;
 mod panels;
 mod updates;
@@ -91,11 +91,15 @@ struct Ui {
     wide: Sig<bool>,
     pending: Sig<bool>,
     approval:Sig<Option<Activity>>,
+    approval_mode: Sig<catalog::ApprovalMode>,
+    board: Sig<Option<desk::Board>>,
     board_action:Sig<Option<(String,BoardAction)>>,
     schedule:Sig<Option<(String,i64,Option<String>)>>,
 }
 impl Ui {
     fn set_page(self, mut page: Page) {
+        remember("activeChat", &page.id.to_string());
+        self.approval_mode.set(page.approval_mode);
         // History edits should leave the rendered conversation and its scroll position intact.
         self.chats.set(std::mem::take(&mut page.chats));
         self.page.set(page);
@@ -220,6 +224,13 @@ impl Ui {
         })
     }
 }
+// Standalone preview and browser tests provide all modules by default.
+fn has_module(name: &str) -> bool {
+    js_sys::Reflect::get(&window(), &"__MATE_MODULES__".into())
+        .and_then(|modules| js_sys::Reflect::get(&modules, &name.into()))
+        .ok().and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
 fn ui() -> Ui {
     expect_context::<Ui>()
 }
@@ -266,7 +277,7 @@ fn App() -> impl IntoView {
         scene: sig(),
         dots: sig(),
         wide,
-        pending: sig(),approval:sig(),board_action:sig(),schedule:sig(),
+        pending: sig(),approval:sig(),approval_mode:sig(),board:sig(),board_action:sig(),schedule:sig(),
     };
     provide_context(u);
     let Ui {
@@ -297,8 +308,16 @@ fn App() -> impl IntoView {
                 notify(e)
             }
         }
-        match call::<Page>("open_chat", Input::default()).await {
-            Ok(p) => u.set_page(p),
+        let id = local("activeChat").parse::<i64>().unwrap_or_default();
+        let mut initial = call::<Page>("open_chat", Input { id, ..Default::default() }).await;
+        if id != 0 && initial.is_err() {
+            initial = call("open_chat", Input::default()).await;
+        }
+        match initial {
+            Ok(p) => {
+                u.draft.set(p.draft.clone());
+                u.set_page(p);
+            }
             Err(e) => notify(e),
         }
         busy.set(false);
@@ -320,7 +339,7 @@ fn App() -> impl IntoView {
     <button title="Развернуть или восстановить" on:click=move |_|u.chrome("size")><i>""</i></button>
     <button title="Закрыть" on:click=move |_|u.chrome("close")><i>""</i></button>
     </div>
-    <nav class="glass">{[0usize,1,7,4].into_iter().map(|i|(i,TABS[i])).map(|(i,(glyph,name))|view!{
+    <nav class="glass">{[0usize,1,7,4].into_iter().filter(|i|*i!=1 || has_module("widgets")).map(|i|(i,TABS[i])).map(|(i,(glyph,name))|view!{
        <button title=name class:active=move||tab.get()==i on:click=move |_|{more.set(false);u.go(i)}><i>{glyph}</i><span>{name}</span></button>
        }).collect_view()}</nav>
        <div class="extras glass" hidden=dots><button hidden=move||tab.get()!=1 title="Виджеты" id="widgets-toggle"><i>""</i></button><button title="Ещё" on:click=move |_|{more.update(|v|*v=!*v)}><i>""</i></button></div>
@@ -330,7 +349,7 @@ fn App() -> impl IntoView {
        <main>
        <div class="dotbar" hidden=move||!dots.get()><button on:click=move |_|u.go(0)>"‹ Чат AI Mate"</button><strong>{move||prefs.with(|p|format!("{} · Dots",p.name))}</strong><button title="Обновить Dots" on:click=move |_|u.chrome("reload")><i>""</i></button></div>
        <chat::Chat/>
-       <desk::Desktop/>
+       {has_module("widgets").then(|| view!{<desk::Desktop/>})}
 
 
        <panels::Settings/>

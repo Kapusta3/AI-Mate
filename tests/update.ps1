@@ -61,7 +61,7 @@ try {
     Remove-Item -LiteralPath "$test\source.txt"
     $retry = Invoke-TestUpdate @('INSTALL','INSTALL') '0.1.4'
     if ($retry -match 'DOWNLOAD' -or $retry -notmatch 'READY .* READY OVERLAY INSTALL RESTART') { throw $retry }
-    foreach ($path in 'voices\mine.json','VRM-editor\mods\marker.txt','mate-desktop.exe') {
+    foreach ($path in 'voices\mine.json','VRM-editor\mods\marker.txt','mate-desktop.exe','mate-memory.exe','mate-tts.exe') {
         if (!(Test-Path -LiteralPath "$app\$path")) { throw "Missing $path" }
     }
     if (!(Get-ChildItem "$app\.updates" -Directory -Filter '*.previous')) { throw 'No backup' }

@@ -208,6 +208,7 @@ pub fn Chat() -> impl IntoView {
             cut: cut.get_untracked(),
             files: outgoing,
             without_tools:off.get_untracked(),
+            approval_mode:u.approval_mode.get_untracked(),
             ..op(action)
         };
         spawn_local(async move {
@@ -365,10 +366,13 @@ pub fn Chat() -> impl IntoView {
         load(0, "open", String::new())
     };
     let copy = move |text| u.run(Input { text, ..op("copy") });
+    let selected_answer = sig::<String>();
+    let choosing_list = sig::<bool>();
     let editing = move || cut.get().is_some();
     view! {
     <div class="chat screen" hidden=move||tab.get()!=0||u.dots.get() class:home=move||welcome.get()
     on:dragover=move|e|e.prevent_default() on:drop=move|e|{e.prevent_default();if let Some(list)=e.data_transfer().and_then(|d|d.files()){attach(u,files,list)}}>
+    {reply::menu(selected_answer, choosing_list)}
     <div class="rail" hidden=history>
         <button title="История" aria-label="Открыть историю" on:click=show_history>{sidebar_icon()}</button>
         <button title="Новый чат" aria-label="Новый чат" disabled=busy on:click=new_chat><i>""</i></button>
@@ -428,13 +432,10 @@ pub fn Chat() -> impl IntoView {
         (from != to).then(|| model_notice(to.clone()))
     });
     let thought = p.reasoning.get(n).filter(|r| !r.text.trim().is_empty()).map(|r| {
-        let label = match (r.summary, r.ms) {
-            (true, _) => "Краткое изложение рассуждений".to_owned(),
-            (_, Some(ms)) if ms >= 1000 => format!("Размышления · {:.1} с", ms as f64 / 1000.),
-            _ => "Размышления".to_owned(),
-        };
+        let label = if r.summary { "Краткое изложение рассуждений" } else { "Размышления" };
+        let duration = r.ms.map(|ms| format!("Время размышлений — {:.1} с", ms as f64 / 1000.).replace('.', ","));
         let body = markdown(&r.text);
-        view! {<details class="thought"><summary>{label}</summary><div inner_html=body></div></details>}
+        view! {<details class="thought"><summary title=duration>{label}</summary><div inner_html=body></div></details>}
     });
     view!{
     {changed}
@@ -447,10 +448,35 @@ pub fn Chat() -> impl IntoView {
     {sent_files(p.generated.get(n).into_iter().flatten().map(|url|("Рисунок ИИ".into(),url.clone())).collect())}
     <div class="answer" inner_html=answer></div>
     <div class="answer-actions">
-    {let text=a.clone();view!{<button title="Озвучить" on:click=move |_|u.run(Input{text:text.clone(),prefs:Some(prefs.get_untracked()),..op("voice_read")})><i>""</i></button>}}
-    <button title="Копировать" on:click=move |_|copy(a.clone())><i>""</i></button>
-    <button hidden=!last title="Повторить" disabled=busy on:click=move |_|{cut.set(Some(n));draft.set(q.clone());load(page.with_untracked(|p|p.id),"retry",q.clone())}><i>""</i></button>
-    {p.tokens.get(n).copied().flatten().map(|total|view!{<small title="Токены ответа">"↓ "{total}</small>})}
+    {let text=a.clone();view!{<button title="Копировать" on:click=move |_|copy(text.clone())>
+        {reply::icon("M9 6h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z M4 17a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1")}
+    </button>}}
+    <button hidden=!last title="Повторить" disabled=busy on:click=move |_|{
+        let previous=page.with_untracked(|p|p.previews.get(n).cloned().unwrap_or_default());
+        if !files.with_untracked(Vec::is_empty) {
+            notify("В черновике уже есть вложения. Отправьте их или уберите перед повтором.".into());
+            return;
+        }
+        cut.set(Some(n));
+        draft.set(q.clone());
+        if previous.iter().any(|(_,data)|data.is_empty()) {
+            notify("Чтобы повторить запрос, прикрепите исходные файлы заново.".into());
+            focus();
+            return;
+        }
+        files.set(previous);
+        load(page.with_untracked(|p|p.id),"retry",q.clone())
+    }>{reply::icon("M20 11a8 8 0 0 0-14-4L4 10m0-4v4h4 M4 13a8 8 0 0 0 14 4l2-3m0 4v-4h-4")}</button>
+    {let text=a.clone();view!{<button title="Озвучить" on:click=move |_|u.run(Input{text:text.clone(),prefs:Some(prefs.get_untracked()),..op("voice_read")})>
+        {reply::icon("M3 8h4l6-4v16l-6-4H3Z M16 9a5 5 0 0 1 0 6 M19 6a9 9 0 0 1 0 12")}
+    </button>}}
+    <button class="reply-more" title="Ещё" aria-label="Ещё" popovertarget="reply-menu"
+        disabled=move||u.board.get().is_none() on:click=move |_|{selected_answer.set(a.clone());choosing_list.set(false)}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="8" cy="4" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="8" cy="12" r="1.25"/>
+        </svg>
+    </button>
+    {p.usage.get(n).copied().filter(|s|s.input_tokens.is_some()||s.total.is_some()).map(|s|reply::usage(s,n))}
     </div></div>
     }}).collect_view())}
     {move||u.model_changed.get().map(model_notice)}
@@ -483,12 +509,12 @@ pub fn Chat() -> impl IntoView {
     <div class="row controls">
     <label class="plus" title="Добавить файлы"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
     <input type="file" multiple hidden disabled=busy on:change=move|e|{let input=event_target::<web_sys::HtmlInputElement>(&e);if let Some(list)=input.files(){attach(u,files,list)}input.set_value("")}/></label>
-    <tools::Quick off=off/>
-    <button class="gold" title="Подключения" on:click=move |_|u.ai_settings()>{move||options.with(|o|o.active.name.clone())}</button>
+    {has_module("assistant").then(|| view!{<tools::Quick off=off/>})}
     <details class="thinking"><summary><b title=model>{model}</b><span>{move||effort_label(&effort())}</span></summary>
     <div class="efforts">
     <details class="models"><summary><i>""</i><b title=model>{model}</b><span>{move||effort_label(&effort())}</span>" ›"</summary>
     <div class="choices">
+    <button title="Подключения" on:click=move |_|u.ai_settings()>{move||options.with(|o|format!("Подключения · {}",o.active.name))}</button>
     <button disabled=fetching on:click=move |_|load_models()>"Обновить модели"</button>
     {move||{let c=options.get().active;let mut ids=catalog.get().into_iter().map(|m|m.0).collect::<Vec<_>>();
     if c.codex{ids.insert(0,String::new())}
@@ -504,7 +530,14 @@ pub fn Chat() -> impl IntoView {
     on:input=move|e|preview.set(steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()).cloned())
     on:change=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){select(false,v.clone())}preview.set(None)}/>
     </div></div></details>
-    <button class="send" title="Отправить" hidden=pending disabled=move||busy.get()||(draft.with(|s|s.trim().is_empty())&&files.with(Vec::is_empty)) on:click=move |_|submit()><i>""</i></button>
+    <button class="dictate" hidden=!has_module("windows") title="Голосовой ввод Windows (Win + H)" aria-label="Голосовой ввод" disabled=busy on:click=move |_|{
+        if let Some(el)=editor.get_untracked(){let _=el.focus();}
+        spawn_local(async{if let Err(e)=call::<()>("dictate",Input::default()).await{notify(e)}})
+    }><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.25" stroke-linecap="round" aria-hidden="true">
+        <rect x="5.25" y="1.5" width="5.5" height="8" rx="2.75"/><path d="M3 8a5.1 5.1 0 0 0 10 0M8 12.25v2.25"/>
+    </svg></button>
+    <button class="send" title="Отправить" aria-label="Отправить" hidden=pending disabled=move||busy.get()||(draft.with(|s|s.trim().is_empty())&&files.with(Vec::is_empty)) on:click=move |_|submit()>
+    <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.5v-11M3.5 7 8 2.5 12.5 7"/></svg></button>
     <button class="stop" title="Остановить ответ" aria-label="Остановить ответ" hidden=move||!pending.get() on:click=move |_|spawn_local(async{let _=call::<()>("stop",Input::default()).await;})></button></div>
     </div>
     <div class="modes glass" hidden=move||!welcome.get()><button class="active" on:click=move |_|focus()><i>""</i>"Чат"</button><button on:click=move |_|u.go(6)><i>""</i>"Инструменты"</button></div>
@@ -540,7 +573,7 @@ pub(super) fn effort_label(v: &str) -> String {
         "minimal" => "Минимальное",
         "low" => "Лёгкое",
         "medium" => "Стандартное",
-        "high" => "Расширенное",
+        "high" => "Высокое",
         "xhigh" => "Углублённое",
         "max" => "Максимальное",
         "ultra" => "Ультра",

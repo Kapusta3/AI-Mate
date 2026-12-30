@@ -368,8 +368,16 @@ impl Session {
                 }
                 "thread/tokenUsage/updated" if p["turnId"] == turn["turn"]["id"] => {
                     let last = &p["tokenUsage"]["last"];
-                    usage.total = last["outputTokens"].as_u64();
-                    usage.reasoning = last["reasoningOutputTokens"].as_u64();
+                    if last.is_object() {
+                        usage.add(TokenUsage {
+                            total: last["outputTokens"].as_u64(),
+                            reasoning: last["reasoningOutputTokens"].as_u64(),
+                            input_tokens: last["inputTokens"].as_u64(),
+                            cached_tokens: last["cachedInputTokens"].as_u64(),
+                            context_tokens: last["totalTokens"].as_u64(),
+                            ..Default::default()
+                        });
+                    }
                 }
                 "item/reasoning/summaryTextDelta" if p["turnId"] == turn["turn"]["id"] => {
                     if let (Some(callback), Some(id), Some(text)) = (

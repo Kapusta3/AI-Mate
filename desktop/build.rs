@@ -1,7 +1,9 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
-    let mut attributes = tauri_build::Attributes::new();
+    // Generate the compressed assets once, before Cargo compiles the client and
+    // its test harness in parallel. Both targets must read a finished WASM file.
+    let mut attributes = tauri_build::Attributes::new().codegen(tauri_build::CodegenContext::new());
     if env::var("TARGET").unwrap().ends_with("-windows-gnu") {
         exclude_mingw_manifest();
         let windows =

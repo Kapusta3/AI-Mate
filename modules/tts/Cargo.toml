@@ -1,0 +1,25 @@
+[package]
+name = "mate-tts"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "mate-tts"
+path = "main.rs"
+
+[dependencies]
+mate-avatar = { path = "../avatar" }
+mate-contracts = { path = "../../shared/contracts" }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+rodio = { version = "0.21", default-features = false, features = ["playback"] }
+rand_distr = "0.5"
+unicode-normalization = "0.1"
+sha2 = "0.10"
+regex = "1"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+rfd = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.9"

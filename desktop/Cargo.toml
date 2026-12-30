@@ -1,11 +1,7 @@
 [package]
 name = "mate-desktop"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
-
-[lib]
-name = "ai_mate_core"
-path = "../core/lib.rs"
 
 [[test]]
 name = "core"
@@ -16,51 +12,37 @@ name = "lifecycle"
 path = "../tests/lifecycle.rs"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = ["codegen"] }
+
+[features]
+sqlite = ["mate-storage/sqlite"]
+assistant = ["dep:mate-assistant"]
+windows = ["dep:mate-windows", "mate-assistant?/windows"]
+widgets = ["dep:mate-widgets", "mate-assistant?/widgets"]
+default = ["assistant", "windows", "widgets", "sqlite", "documents", "portraits"]
+documents = ["ai-mate-core/documents"]
+portraits = ["mate-avatar/portraits"]
 
 [dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
-rodio = { version = "0.21", default-features = false, features = ["playback"] }
-rand_distr = "0.5"
-unicode-normalization = "0.1"
-unicode-segmentation = "1"
+mate-assistant = { path = "../modules/assistant", optional = true }
+mate-windows = { path = "../modules/windows", optional = true }
+mate-widgets = { path = "../modules/widgets", optional = true }
+ai-mate-core = { path = "../core", default-features = false }
+mate-memory-api = { path = "../shared/memory" }
+mate-storage = { path = "../modules/storage", default-features = false }
+mate-avatar = { path = "../modules/avatar" }
+mate-feeds = { path = "../modules/feeds" }
+mate-contracts = { path = "../shared/contracts" }
 sha2 = "0.10"
-regex = "1"
-anyhow = "1"
-rust-stemmers = '1'
-flate2 = '1'
-crc32fast = "1"
-petgraph = { version = "0.8", default-features = false, features = ["std"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-rmp-serde = "1"
 rfd = { version = "0.15", default-features = false }
-libloading = "0.9"
 tauri = { version = "2", features = ["custom-protocol","unstable"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-clipboard-win={version="5.5",features=["std"]}
-windows={version="0.52",features=["Devices_Geolocation","Media_Control","Foundation","Storage_Streams","Foundation_Collections","Win32_System_Com","Win32_UI_Accessibility","Win32_Foundation","Win32_System_Variant","Win32_System_Ole","Win32_System_Com_StructuredStorage","Win32_Media_Audio","Win32_Media_Audio_Endpoints"]}
 base64 = "0.23"
-glam = "0.30"
-gltf = { version = "1.4", default-features = false, features = ["utils", "extensions"] }
 image = { version = "0.25", default-features = false, features = ["png","jpeg","bmp","webp","gif"] }
-chrono={version="0.4",features=["serde"]}
-rand = "0.9"
-windows-sys = {version = "0.59", features = ["Win32_Foundation","Win32_Security_Cryptography","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_Graphics_Gdi","Win32_Security","Win32_System_Threading","Win32_System_Registry"]}
-chrono-tz = { version = "0.10", default-features = false }
-scraper = { version = "0.24", default-features = false }
-fasteval = { version = "0.2", default-features = false }
+windows-sys = {version = "0.59", features = ["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_Graphics_Gdi","Win32_Security","Win32_System_Threading","Win32_System_Registry"]}
 
-[profile.dev]
-debug = 0
-
-[profile.dev.package.image]
-opt-level = 3
-[profile.dev.package.png]
-opt-level = 3
-[profile.dev.package.fdeflate]
-opt-level = 3
-[profile.dev.package.miniz_oxide]
-opt-level = 3
+[dev-dependencies]
+chrono = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
