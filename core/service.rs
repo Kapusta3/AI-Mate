@@ -59,7 +59,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let mut instruction = String::new();
         let mut memory = String::new();
         let mut attachments = Vec::new();
-        let mut request = serde_json::from_str::<Request>(&line?);
+        let mut request = serde_json::from_str::<Request>(line?.trim_start_matches('\u{feff}'));
         if let Ok(Request::Prepare {
             target,
             mut instruction,
