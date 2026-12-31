@@ -137,44 +137,8 @@ pub fn codex() -> Command {
 
 pub fn codex_endpoint(url: &str) -> Result<&str, String> {
     match url {
-        "" | crate::connections::SSH_URL => Ok(url),
+        "" | crate::connections::ALMA_URL => Ok(url),
         _ => Err("Неизвестный адрес Codex".into()),
-    }
-}
-
-pub(crate) fn remote_codex(action: &str) -> Command {
-    let mut cmd = command("ssh");
-    cmd.args([
-        "-T",
-        "-oBatchMode=yes",
-        "-oStrictHostKeyChecking=yes",
-        "-oConnectTimeout=10",
-        "-oServerAliveInterval=20",
-        "-oServerAliveCountMax=3",
-        "-oClearAllForwardings=yes",
-        "-a",
-        "-x",
-        "ai-mate-vps",
-        "ai-mate-server",
-        action,
-    ]);
-    cmd
-}
-
-pub(crate) fn check_codex(url: &str) -> Result<(), String> {
-    if codex_endpoint(url)?.is_empty() {
-        return check_login();
-    }
-    let status = execute(remote_codex("status"), String::new(), 20, |_| {}).map_err(|_| {
-        "Проверьте OpenSSH, ключ, известный хост и команду ssh ai-mate-vps ai-mate-server status"
-    })?;
-    if status
-        .lines()
-        .any(|line| line.trim() == "Logged in using ChatGPT")
-    {
-        Ok(())
-    } else {
-        Err("Проверьте вход через ChatGPT на VPS.".into())
     }
 }
 
@@ -536,7 +500,7 @@ impl Target {
     pub fn isolated_completion(&self, instruction: &str, text: &str) -> Result<String, String> {
         if self.profile.codex {
             crate::codex_session::Session::with_tools(
-                &self.profile,
+                self,
                 instruction,
                 &Default::default(),
             )?
@@ -556,7 +520,7 @@ impl Target {
     ) -> Result<String, String> {
         let url = endpoint(&self.profile.url)?;
         if url == crate::connections::SECRET_URL {
-            return Err("Секретный DeepSeek API пока не подключён к VPS.".into());
+            return Err("Локальный провайдер не отправляет HTTP-запросы.".into());
         }
         let mut cmd = command("curl");
         cmd.args([
@@ -625,23 +589,22 @@ impl Target {
 
     pub fn model_catalog(&self) -> Result<Vec<Model>, String> {
         if self.profile.codex {
-            check_codex(&self.profile.url)?;
-            let cmd = if self.profile.url.is_empty() {
-                let mut cmd = codex();
-                cmd.args(["debug", "models"]);
-                cmd
-            } else {
-                remote_codex("models")
-            };
-            // Older CLI versions may support --model without a catalog command.
-            let models = execute(cmd, String::new(), 15, |_| {}).map(|raw| catalog(&raw));
-            if self.profile.is_alma() {
+            if !codex_endpoint(&self.profile.url)?.is_empty() {
                 use crate::connections::{ALMA_AI, ALMA_MODEL};
-                let (_, levels) = models?.into_iter().find(|(id, _)| id == ALMA_MODEL)
+                let data = crate::alma::models(&self.key)?;
+                let (_, levels) = catalog(&data.to_string()).into_iter()
+                    .find(|(id, _)| id == ALMA_MODEL)
                     .ok_or("Модель Alma AI недоступна на сервере.")?;
                 return Ok(vec![(ALMA_AI.into(), levels)]);
             }
-            return Ok(models.unwrap_or_default());
+            check_login()?;
+            let mut cmd = codex();
+            cmd.args(["debug", "models"]);
+            return Ok(execute(cmd, String::new(), 15, |_| {})
+                .map(|raw| catalog(&raw)).unwrap_or_default());
+        }
+        if self.profile.is_secret() {
+            return Ok(vec![(crate::connections::SECRET_MODEL.into(), vec![])]);
         }
         let response = parse_json(&self.http("models", None, |_| {})?)?;
         let mut models: Vec<_> = response["data"]
@@ -692,6 +655,13 @@ impl Target {
         tools: &crate::tools::ToolSet,
         call: &mut crate::tools::Caller<'_>,
     ) -> Result<(String, TokenUsage), String> {
+        if self.profile.is_secret() {
+            let reply = crate::deepseek::pick()?;
+            if let Some(callback) = emit {
+                callback(StreamPart::Answer(reply));
+            }
+            return Ok((reply.to_owned(), TokenUsage::default()));
+        }
         let mut messages = vec![];
         if !instruction.is_empty() {
             messages.push(json!({"role":"system","content":instruction}));

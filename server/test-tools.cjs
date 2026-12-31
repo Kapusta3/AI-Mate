@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const exe = process.argv[2] || path.join(__dirname, '../desktop/target/debug/mate-desktop.exe');
+const key = process.env.ALMA_TEST_PASSWORD;
+delete process.env.ALMA_TEST_PASSWORD;
+if (!key) throw Error('Set ALMA_TEST_PASSWORD before running the live test');
 const child = spawn(exe, ['--core'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const send = value => child.stdin.write(JSON.stringify(value) + '\n');
 const calls = [];
@@ -43,7 +46,7 @@ createInterface({ input: child.stdout }).on('line', line => {
 send({
     method: 'converse', chat: 1, history: [], text: 'Открой стим',
     instruction: 'Для запуска сначала найди приложение по английскому названию через list_apps, затем вызови launch_app. После отказа не повторяй.',
-    target: { profile: { name: 'Alma AI', url: 'ssh://ai-mate-vps', codex: true, model: '' }, key: '' },
+    target: { profile: { name: 'Alma AI', url: 'alma://vps', codex: true, model: 'Alma AI' }, key },
     tools: { functions: [
         tool('list_apps', 'query', 'Поиск программ в меню Пуск'),
         tool('launch_app', 'name', 'Запуск по точному названию')

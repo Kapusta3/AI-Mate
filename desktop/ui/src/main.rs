@@ -182,6 +182,10 @@ impl Ui {
         self.tab.set(if dots { 0 } else { i });
     }
     fn connect(self, check: bool) {
+        self.connect_config(self.cfg.get_untracked(), check);
+    }
+
+    fn connect_config(self, config: Config, check: bool) {
         let Ui {
             cfg,
             models,
@@ -192,7 +196,7 @@ impl Ui {
         busy.set(true);
 
         let args = Input {
-            config: cfg.get_untracked(),
+            config,
             ..Default::default()
         };
         spawn_local(async move {
@@ -210,12 +214,17 @@ impl Ui {
                         if options.with_untracked(|old| old.active.model != o.active.model) {
                             self.model_changed.set(Some(o.active.model.clone()));
                         }
+                        if o.active.is_alma() { notify("Alma AI подключена.".into()) }
                         cfg.set(o.active.clone());
                         options.set(o);
                     }
                     Err(e) => {
-                        cfg.set(options.get_untracked().active);
-                        models.set(vec![]);
+                        if cfg.with_untracked(Config::is_alma) {
+                            cfg.update(|c| c.key.clear());
+                        } else {
+                            cfg.set(options.get_untracked().active);
+                            models.set(vec![]);
+                        }
                         notify(e)
                     }
                 }

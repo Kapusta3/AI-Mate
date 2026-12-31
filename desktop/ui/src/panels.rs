@@ -11,6 +11,25 @@ pub fn Connections() -> impl IntoView {
     } = u;
     let ui_prefs=u.prefs;
     let connect = move |check| u.connect(check);
+    let expanded = move || ui_prefs.with(|p| p.general.expanded);
+    let alma = move || cfg.with(Config::is_alma);
+    let secret = move || cfg.with(Config::is_secret);
+    let switching = sig::<bool>();
+    Effect::new(move |_| {
+        if expanded() || !options.with(|o|o.active.is_secret()) {
+            switching.set(false);
+            return
+        }
+        if busy.get() || switching.get_untracked() { return }
+        let current = options.get_untracked();
+        if let Some(local) = current.profiles.into_iter().find(|c|c.codex && c.url.is_empty()) {
+            switching.set(true);
+            cfg.set(local);
+            models.set(vec![]);
+            notify("Скрытый провайдер выключен. Выбран локальный ChatGPT · Codex.".into());
+            connect(false);
+        }
+    });
     type Catalog = Vec<(String, Vec<String>)>;
     let local = sig::<std::collections::BTreeMap<(String,String), Catalog>>();
     let generation = sig::<usize>();
@@ -63,26 +82,14 @@ pub fn Connections() -> impl IntoView {
             detect();
         }
     });
-    let steps=move||cfg.with(|c|models.with(|all|chat::effort_steps(c,all)));
-    let position=move||steps().iter().position(|v|*v==cfg.get().effort).unwrap_or_default();
-    view! {<fieldset id="model" class="glass" disabled=busy>
-        <h3><i>""</i>"Провайдер и модель"</h3>
-        <label>"Провайдер ИИ"
-        <select on:change=move |e|{
-            let name=event_target_value(&e);
-            if let Some(p)=options.get_untracked().profiles.into_iter().find(|p|p.name==name){
-                let key=(p.name.clone(),p.url.clone());
-                let needs_model=!p.codex && p.model.is_empty();
-                pending_provider.set(needs_model);
-                cfg.set(p);
-                models.set(local.with_untracked(|all|all.get(&key).cloned().unwrap_or_default()));
-                if !needs_model {connect(false)}
-            }
-        }>
-        {move||options.get().profiles.into_iter().map(|p|{
-            let name=p.name;let selected=name.clone();
-            view!{<option value=name.clone() prop:selected=move||cfg.with(|c|c.name==selected)>{name.clone()}</option>}
-        }).collect_view()}</select></label>
+    let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let password = NodeRef::<leptos::html::Input>::new();
+    let remember = NodeRef::<leptos::html::Input>::new();
+    let ask_password = move || {
+        remember.get_untracked().unwrap().set_checked(cfg.with_untracked(|c| c.remember));
+        let _ = dialog.get_untracked().unwrap().show_modal();
+    };
+    let model_picker = move || view! {
         <label>"Модель"
         <select on:change=move|e|{
             let id=event_target_value(&e);
@@ -102,32 +109,70 @@ pub fn Connections() -> impl IntoView {
             let current=id.clone();
             view!{<option value=id prop:selected=move||cfg.with(|c|c.model==current)>{id.clone()}</option>}
         }).collect_view()}</select></label>
-        <div class="row catalog-actions"><small>{move||if searching.get()>0 {"Поиск моделей…"}else if pending_provider.get() {"Выберите модель или введите ID"}else{"Выбор применяется автоматически"}}</small>
+        <div class="row catalog-actions"><small>{move||if !alma() && searching.get()>0 {"Поиск моделей…"}else if pending_provider.get() {"Выберите модель или введите ID"}else{"Выбор применяется автоматически"}}</small>
         <button on:click=move |_|connect(true)><i>""</i>"Обновить список"</button></div>
-        <label hidden=move||cfg.get().codex>"ID модели"<input placeholder="Введите ID вручную" prop:value=move ||cfg.get().model on:change=move |e|{
+    };
+    view! {<fieldset id="model" class="glass" disabled=busy>
+        <h3><i>""</i>"Провайдер и модель"</h3>
+        <label>"Провайдер ИИ"
+        <select on:change=move |e|{
+            let name=event_target_value(&e);
+            if let Some(p)=options.get_untracked().profiles.into_iter().find(|p|p.name==name){
+                let key=(p.name.clone(),p.url.clone());
+                let needs_model=!p.codex && p.model.is_empty();
+                let needs_password=p.is_alma() && !p.remember;
+                pending_provider.set(needs_model);
+                cfg.set(p);
+                models.set(local.with_untracked(|all|all.get(&key).cloned().unwrap_or_default()));
+                if needs_password { ask_password() } else if !needs_model { connect(false) }
+            }
+        }>
+        {move||{let show=expanded();options.get().profiles.into_iter().filter(|p|show || !p.is_secret()).map(|p|{
+            let name=p.name;let selected=name.clone();
+            view!{<option value=name.clone() prop:selected=move||cfg.with(|c|c.name==selected)>{name.clone()}</option>}
+        }).collect_view()}}</select></label>
+        <div hidden=move||!alma()>
+            <button class="primary" on:click=move |_|ask_password()>
+                {move||if cfg.get().remember {"Изменить пароль"} else {"Ввести пароль"}}
+            </button>
+            <details class="advanced" prop:open=expanded>
+                <summary>"Расширенные настройки"</summary>
+                {move||alma().then(model_picker)}
+            </details>
+        </div>
+        <dialog node_ref=dialog class="mate-dialog alma-dialog" aria-labelledby="alma-title"
+            on:close=move |_|password.get_untracked().unwrap().set_value("")>
+            <form on:submit=move |e|{
+                e.prevent_default();
+                let mut config=cfg.get_untracked();
+                config.key=password.get_untracked().unwrap().value();
+                config.remember=remember.get_untracked().unwrap().checked();
+                dialog.get_untracked().unwrap().close();
+                u.connect_config(config,false);
+            }>
+                <h3 id="alma-title">"Пароль Alma AI"</h3>
+                <input node_ref=password type="password" autocomplete="off" autofocus required
+                    aria-labelledby="alma-title" placeholder="Введите пароль"/>
+                <label><input node_ref=remember type="checkbox"/>"Запомнить на этом ПК (Windows DPAPI)"</label>
+                <div><button type="button" on:click=move |_|dialog.get_untracked().unwrap().close()>"Отмена"</button>
+                <button class="primary" type="submit">"Подключиться"</button></div>
+            </form>
+        </dialog>
+        {move||(!alma()).then(model_picker)}
+        <label hidden=move||cfg.get().codex || secret()>"ID модели"<input placeholder="Введите ID вручную" prop:value=move ||cfg.get().model on:change=move |e|{
             let id=event_target_value(&e);
             if !id.trim().is_empty(){pending_provider.set(false);cfg.update(|c|{c.model=id;c.effort.clear()});connect(false)}
         }/></label>
-        <div hidden=move||steps().len()<2>"Глубина рассуждения · "{move||chat::effort_label(&cfg.get().effort)}
-    <div class="track" hidden=move||steps().len()<2 style=move||format!("--index:{}",position() as f32/steps().len().saturating_sub(1).max(1) as f32)>
-    <div class="dots">{move||steps().into_iter().map(|v|view!{<b title=chat::effort_label(&v)></b>}).collect_view()}</div>
-    <input type="range" aria-label="Глубина рассуждения" aria-valuetext=move||chat::effort_label(&cfg.get().effort) min="0" max=move||steps().len().saturating_sub(1).to_string() step="1" prop:value=move||position().to_string()
-    on:input=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){cfg.update(|c|c.effort=v.clone())}} on:change=move |_|connect(false)/>
-    </div>
-    <small class="effort-note" hidden=move||!cfg.with(|c|c.codex)||steps().iter().any(|s|s=="none")>
-        {move||if cfg.with(|c|c.model.is_empty()){"В режиме автовыбора доступны общие уровни моделей."}else{"Для этой модели режим «Без рассуждений» недоступен."}}
-    </small></div>
-    <details class="advanced"><summary>"Настройки подключения"</summary>
+    <details class="advanced" hidden=secret><summary>"Настройки подключения"</summary>
     <label>"Название профиля"<input prop:value=move ||cfg.get().name on:input=move |e|cfg.update(|c|c.name=event_target_value(&e))/></label>
     <div hidden=move||cfg.get().codex>
         <label>"Адрес API"<input placeholder="https://…/v1" prop:value=move ||cfg.get().url on:input=move |e|{
         pending_provider.set(false);cfg.update(|c|{c.url=event_target_value(&e);c.key.clear();c.remember=false});models.set(vec![])
         } on:change=move |_|detect()/></label>
-        <label>"Ключ API"<input type="password" autocomplete="off" placeholder=move ||if cfg.get().remember{"Сохранён · введите для замены"}else{"Если требуется"} prop:value=move ||cfg.get().key on:input=move |e|cfg.update(|c|c.key=event_target_value(&e))/></label>
+        <label>"Ключ API"<input type="password" autocomplete="off" placeholder=move ||if cfg.get().remember{"Сохранён · введите для замены"}else{"Если требуется"} prop:value=move ||if cfg.get().codex{String::new()}else{cfg.get().key} on:input=move |e|cfg.update(|c|c.key=event_target_value(&e))/></label>
         <label><input type="checkbox" prop:checked=move ||cfg.get().remember on:change=move |e|cfg.update(|c|c.remember=event_target_checked(&e))/>" Сохранить ключ с помощью Windows DPAPI"</label>
     </div>
     <small hidden=move ||!cfg.with(|c|c.codex && c.url.is_empty())>"Используется вход в ChatGPT через Codex CLI."</small>
-    <small hidden=move ||!cfg.with(|c|c.codex && !c.url.is_empty())>"Alma AI · SSH-профиль ai-mate-vps. Настройте ключ и проверьте сервер в OpenSSH."</small>
     <datalist id="catalog">{move ||models.get().into_iter().map(|m|view!{<option value=m.0></option>}).collect_view()}</datalist>
     <div hidden=move||cfg.get().codex>
     <label>"Temperature · "{move||cfg.get().temperature.map(|v|format!("{:.1}",v as f32/10.)).unwrap_or("Авто".into())}

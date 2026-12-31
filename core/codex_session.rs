@@ -1,4 +1,4 @@
-use crate::provider::{check_codex, codex, remote_codex, Profile, StreamPart, TokenUsage};
+use crate::provider::{check_login, codex, codex_endpoint, StreamPart, Target, TokenUsage};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -25,19 +25,28 @@ fn local_name(name: &str) -> &str {
 
 pub struct Session {
     effort: String,
-    child: Child,
-    rx: mpsc::Receiver<Value>,
+    transport: Transport,
     thread: String,
-    dir: PathBuf,
     id: u64,
 }
 
-impl Drop for Session {
+enum Transport {
+    Local {
+        child: Child,
+        rx: mpsc::Receiver<Value>,
+        dir: PathBuf,
+    },
+    Alma(Box<crate::alma::Connection>),
+}
+
+impl Drop for Transport {
     fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir(&self.dir);
+        if let Self::Local { child, dir, .. } = self {
+            drop(child.stdin.take());
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir(dir);
+        }
     }
 }
 
@@ -127,47 +136,36 @@ impl Summaries {
 }
 
 impl Session {
-    pub fn with_tools(
-        profile: &Profile,
-        instruction: &str,
-        tools: &crate::tools::ToolSet,
-    ) -> Result<Self, String> {
-        check_codex(&profile.url)?;
+    fn local(tools: &crate::tools::ToolSet) -> Result<Transport, String> {
+        check_login()?;
         let dir = std::env::temp_dir().join(format!("ai-mate-chat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|_| "Не удалось создать временную папку")?;
-        let mut cmd = if profile.url.is_empty() {
-            let mut local = codex();
-            local
-                .current_dir(&dir)
-                .env_remove("OPENAI_API_KEY")
-                .env_remove("CODEX_API_KEY")
-                .env_remove("OPENAI_BASE_URL")
-                .args([
-                    "app-server",
-                    "--listen",
-                    "stdio://",
-                    "--disable",
-                    "shell_tool",
-                    "--disable",
-                    "apps",
-                    "--disable",
-                    "plugins",
-                    "-c",
-                    "forced_login_method=\"chatgpt\"",
-                    "-c",
-                    if tools.native_web {
-                        "web_search=\"live\""
-                    } else {
-                        "web_search=\"disabled\""
-                    },
-                    "-c",
-                    "mcp_servers={}",
-                ]);
-            local
-        } else {
-            remote_codex(if tools.native_web { "web" } else { "chat" })
-        };
-        let mut child = cmd
+        let mut child = codex()
+            .current_dir(&dir)
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("CODEX_API_KEY")
+            .env_remove("OPENAI_BASE_URL")
+            .args([
+                "app-server",
+                "--listen",
+                "stdio://",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "apps",
+                "--disable",
+                "plugins",
+                "-c",
+                "forced_login_method=\"chatgpt\"",
+                "-c",
+                if tools.native_web {
+                    "web_search=\"live\""
+                } else {
+                    "web_search=\"disabled\""
+                },
+                "-c",
+                "mcp_servers={}",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -184,11 +182,26 @@ impl Session {
                 }
             }
         });
+        Ok(Transport::Local { child, rx, dir })
+    }
+    pub fn with_tools(
+        target: &Target,
+        instruction: &str,
+        tools: &crate::tools::ToolSet,
+    ) -> Result<Self, String> {
+        let profile = &target.profile;
+        let transport = if codex_endpoint(&profile.url)?.is_empty() {
+            Self::local(tools)?
+        } else {
+            let action = if tools.native_web { "web" } else { "chat" };
+            Transport::Alma(Box::new(crate::alma::Connection::open(
+                &target.key,
+                action,
+            )?))
+        };
         let mut session = Self {
             effort: profile.effort.clone(),
-            child,
-            rx,
-            dir,
+            transport,
             thread: String::new(),
             id: 0,
         };
@@ -217,21 +230,26 @@ impl Session {
         Ok(session)
     }
     fn write(&mut self, v: Value) -> Result<(), String> {
-        let pipe = self.child.stdin.as_mut().unwrap();
+        let pipe = match &mut self.transport {
+            Transport::Alma(conn) => return conn.write(&v),
+            Transport::Local { child, .. } => child.stdin.as_mut().unwrap(),
+        };
         writeln!(pipe, "{v}")
             .and_then(|_| pipe.flush())
             .map_err(|_| "Нет связи с Codex".into())
     }
     fn next(&mut self, end: Instant) -> Result<Value, String> {
-        let event = self
-            .rx
-            .recv_timeout(end.saturating_duration_since(Instant::now()))
-            .map_err(|err| match err {
-                mpsc::RecvTimeoutError::Disconnected => {
-                    "Codex завершился. Проверьте версию CLI и вход."
-                }
-                mpsc::RecvTimeoutError::Timeout => "Время ожидания Codex истекло.",
-            })?;
+        let event = match &mut self.transport {
+            Transport::Alma(conn) => conn.next(end)?,
+            Transport::Local { rx, .. } => rx
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .map_err(|err| match err {
+                    mpsc::RecvTimeoutError::Disconnected => {
+                        "Codex завершился. Проверьте версию CLI и вход."
+                    }
+                    mpsc::RecvTimeoutError::Timeout => "Время ожидания Codex истекло.",
+                })?,
+        };
         if event.get("method").is_some()
             && event.get("id").is_some()
             && event["method"] != "item/tool/call"

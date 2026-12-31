@@ -325,15 +325,19 @@ pub fn Chat() -> impl IntoView {
             fetching.set(false);
         })
     };
-    let profile = Memo::new(move |_| {
-        options.with(|o| (o.active.name.clone(), o.active.url.clone(), o.active.codex))
-    });
-    Effect::new(move |_| {
-        let (_, _, codex) = profile.get();
-        catalog.set(vec![]);
-        if codex || options.with_untracked(|o| !o.active.model.is_empty()) {
-            load_models()
+    Effect::new(move |previous: Option<(String, String, bool)>| {
+        let active = options.with(|o| o.active.clone());
+        let profile = (active.name.clone(), active.url.clone(), active.codex);
+        // A successful sign-in can keep the same profile after a failed startup.
+        if previous.as_ref() != Some(&profile)
+            || (active.is_alma() && catalog.with_untracked(|v| v.is_empty()))
+        {
+            catalog.set(vec![]);
+            if active.codex || !active.model.is_empty() {
+                load_models()
+            }
         }
+        profile
     });
     let steps = move || options.with(|o| catalog.with(|v| effort_steps(&o.active, v)));
     let select = move |model: bool, value: String| {
@@ -551,6 +555,7 @@ fn model_notice(id: String) -> impl IntoView {
 
 pub(super) fn effort_steps(config: &Config, catalog: &[(String, Vec<String>)]) -> Vec<String> {
     let mut steps = vec![String::new()];
+    if config.is_secret() { return steps; }
     if !config.codex {
         if !config.model.is_empty() {
             steps.extend(["none", "low", "medium", "high"].map(String::from));

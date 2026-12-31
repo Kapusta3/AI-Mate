@@ -50,6 +50,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut previous = None;
     let mut session = None;
     let mut prepared = false;
+    let mut alma_key = String::new();
     let mut current_chat = None;
     let mut last_instruction = String::new();
     let mut previous_tools = crate::tools::ToolSet::default();
@@ -60,6 +61,24 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let mut memory = String::new();
         let mut attachments = Vec::new();
         let mut request = serde_json::from_str::<Request>(line?.trim_start_matches('\u{feff}'));
+        if let Ok(
+            Request::Prepare { target, .. }
+            | Request::Converse { target, .. }
+            | Request::Chat { target, .. }
+            | Request::Stream { target, .. },
+        ) = &request
+        {
+            let key = if target.profile.is_alma() {
+                target.key.as_str()
+            } else {
+                ""
+            };
+            if key != alma_key {
+                session = None;
+                prepared = false;
+                alma_key = key.to_owned();
+            }
+        }
         if let Ok(Request::Prepare {
             target,
             mut instruction,
@@ -70,12 +89,9 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 previous = Some(target.profile.clone());
                 instruction.push_str(MEMORY_RULES);
                 last_instruction = instruction;
-                session = crate::codex_session::Session::with_tools(
-                    &target.profile,
-                    &last_instruction,
-                    &tools,
-                )
-                .ok();
+                session =
+                    crate::codex_session::Session::with_tools(&target, &last_instruction, &tools)
+                        .ok();
                 previous_tools = tools;
                 prepared = session.is_some();
             }
@@ -187,7 +203,9 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     let _ = writeln!(output);
                     let _ = output.flush();
                 };
-                let mut pending_smile = attachments.is_empty() && smile_requested(&text, &tools);
+                let mut pending_smile = !target.profile.is_secret()
+                    && attachments.is_empty()
+                    && smile_requested(&text, &tools);
                 let mut call = |name: &str, args| {
                     if name == "emotion" {
                         pending_smile = false;
@@ -205,7 +223,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         }
                         if session.is_none() {
                             session = Some(crate::codex_session::Session::with_tools(
-                                &target.profile,
+                                &target,
                                 &last_instruction,
                                 &tools,
                             )?);

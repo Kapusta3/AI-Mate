@@ -212,17 +212,21 @@ fn converse(
         c.context(&target.profile, cut.filter(|&n| n < c.turns.len()))
     };
     let mut instruction = instruction(db)?;
-    let (memory, after_reply) = memory::prepare(
-        &mut instruction,
-        &mut general,
-        &original,
-        cut.is_none() && input.arg != "fallback",
-    );
+    let (memory, after_reply) = if target.profile.is_secret() {
+        (String::new(), memory::AfterReply::None)
+    } else {
+        memory::prepare(
+            &mut instruction,
+            &mut general,
+            &original,
+            cut.is_none() && input.arg != "fallback",
+        )
+    };
     let start = Instant::now();
     let tools = assistant_tools::configure(
         &general,
         target.profile.codex,
-        input.without_tools,
+        input.without_tools || target.profile.is_secret(),
         &mut instruction,
     );
     let (answer, usage, reasoning, actions, generated) = exchange::ask(

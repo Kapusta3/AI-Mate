@@ -4,8 +4,8 @@ pub const CHATGPT: &str = "ChatGPT · Codex";
 pub const ALMA_AI: &str = "Alma AI";
 pub const ALMA_MODEL: &str = "gpt-6-astra";
 pub const SECRET_DEEPSEEK: &str = "Секретный DeepSeek API";
-pub const SECRET_URL: &str = "https://secret-deepseek.invalid/v1";
-pub const SSH_URL: &str = "ssh://ai-mate-vps";
+pub use mate_contracts::{ALMA_URL, SECRET_URL};
+pub const SECRET_MODEL: &str = "deepseek-secret";
 pub const PRESETS: [&str; 7] = [
     CHATGPT,
     ALMA_AI,
@@ -18,7 +18,7 @@ pub const PRESETS: [&str; 7] = [
 
 pub fn preset(name: &str) -> Profile {
     let url = match name {
-        ALMA_AI => SSH_URL,
+        ALMA_AI => ALMA_URL,
         SECRET_DEEPSEEK => SECRET_URL,
         "Ollama" => "http://127.0.0.1:11434/v1",
         "LM Studio" => "http://127.0.0.1:1234/v1",
@@ -32,7 +32,7 @@ pub fn preset(name: &str) -> Profile {
         codex: matches!(name, CHATGPT | ALMA_AI),
         model: match name {
             ALMA_AI => ALMA_AI.into(),
-            SECRET_DEEPSEEK => "deepseek-secret".into(),
+            SECRET_DEEPSEEK => SECRET_MODEL.into(),
             _ => String::new(),
         },
         ..Default::default()
@@ -40,10 +40,22 @@ pub fn preset(name: &str) -> Profile {
 }
 impl Profile {
     pub fn is_alma(&self) -> bool {
-        self.codex && self.url == SSH_URL
+        self.codex && self.url == ALMA_URL
+    }
+
+    pub fn is_secret(&self) -> bool {
+        !self.codex && self.url.trim_end_matches('/') == SECRET_URL
     }
 
     pub fn normalize_model(&mut self) {
+        if self.codex && self.url == "ssh://ai-mate-vps" {
+            self.url = ALMA_URL.into();
+        }
+        if self.is_secret() {
+            self.model = SECRET_MODEL.into();
+            self.fallback.clear();
+            self.effort.clear();
+        }
         if self.is_alma() {
             if self.model != ALMA_AI && self.model != ALMA_MODEL {
                 self.effort.clear();
@@ -62,11 +74,13 @@ impl Profile {
 fn alma_pins_old_profiles_and_leaves_local_models_alone() {
     let mut p = preset(ALMA_AI);
     assert_eq!(p.model, "Alma AI");
+    p.url = "ssh://ai-mate-vps".into();
     p.model = "other".into();
     p.fallback = "fallback".into();
     p.effort = "unknown".into();
-    assert_eq!(p.codex_model(), "gpt-6-astra");
     p.normalize_model();
+    assert_eq!(p.url, ALMA_URL);
+    assert_eq!(p.codex_model(), "gpt-6-astra");
     assert_eq!(p.model, ALMA_AI);
     assert!(p.fallback.is_empty() && p.effort.is_empty());
     let mut local = preset(CHATGPT);
@@ -84,14 +98,15 @@ pub fn path() -> Option<PathBuf> {
 }
 
 #[test]
-fn secret_provider_waits_for_server() {
+fn secret_provider_is_local() {
     let profile = preset("Секретный DeepSeek API");
     assert!(PRESETS.contains(&profile.name.as_str()));
     assert!(!profile.codex && !profile.model.is_empty());
     let target = crate::provider::Target { profile, ..Default::default() };
-    let error = target.model_catalog().unwrap_err();
-    assert!(error.contains("VPS"));
-    assert_eq!(target.chat(&[], "test", &[], "").unwrap_err(), error);
+    assert_eq!(target.models().unwrap(), [SECRET_MODEL]);
+    let (answer, usage) = target.chat(&[], "test", &[], "").unwrap();
+    assert!(crate::deepseek::REPLIES.contains(&answer.as_str()));
+    assert_eq!(usage, None);
 }
 
 #[test]
@@ -105,7 +120,7 @@ fn codex_transport_is_explicit_and_persistent() {
     let saved = serde_json::to_string(&remote).unwrap();
     let restored: Profile = serde_json::from_str(&saved).unwrap();
     assert!(restored.codex);
-    assert_eq!(codex_endpoint(&restored.url).unwrap(), SSH_URL);
+    assert_eq!(codex_endpoint(&restored.url).unwrap(), ALMA_URL);
     assert!(codex_endpoint("ssh://other-host").is_err());
     assert!(codex_endpoint("-oProxyCommand=invalid").is_err());
 }

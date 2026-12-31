@@ -1,3 +1,6 @@
 /voices/*.json -text
 /voices/LICENSE -text
 /server/*.sh text eol=lf
+/server/*.py text eol=lf
+/server/*.service text eol=lf
+/core/alma.der binary

@@ -26,8 +26,8 @@ pub fn GeneralSettings() -> impl IntoView {
     <label><div>"Язык"<small>"Перевод интерфейса пока в разработке."</small></div><select disabled><option>"RU  Русский"</option></select></label>
     <label><div>"Первый день недели"<small>"С какого дня начинается неделя в календаре. «Автоматически» — по региону системы."</small></div>
     <select prop:value=move||p.get().general.week on:change=move|e|p.update(|v|v.general.week=event_target_value(&e))><option value="">"Автоматически"</option><option value="1">"Понедельник"</option><option value="0">"Воскресенье"</option><option value="6">"Суббота"</option></select></label>
-    <label><div>"Скрывать дополнительные настройки"<small>"Спрятать редкие параметры под полосой «Расширенные настройки». Их можно открыть в один клик."</small></div>
-    <input type="checkbox" prop:checked=move||!p.get().general.expanded on:change=move|e|p.update(|v|v.general.expanded=!event_target_checked(&e))/></label></div>
+    <label><div>"Расширенный режим"<small>"Отображать скрытые параметры и элементы"</small></div>
+    <input type="checkbox" prop:checked=move||p.get().general.expanded on:change=move|e|p.update(|v|v.general.expanded=event_target_checked(&e))/></label></div>
     <div class="card glass" id="startup"><h3><i>""</i>"Запуск и система"</h3>
     <p>"Как запускается AI Mate, что делает закрытие окна и какую видеокарту использует интерфейс."</p>
     <label><div>"Запуск с Windows"<small>"Я буду запускаться вместе с Windows."</small></div><input type="checkbox" prop:checked=move||p.get().auto on:change=move|e|p.update(|v|v.auto=event_target_checked(&e))/></label>

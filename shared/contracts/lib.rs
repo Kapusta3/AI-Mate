@@ -8,6 +8,18 @@ pub mod speech;
 pub use activity::Activity;
 pub use board_action::BoardAction;
 pub use usage::TokenUsage;
+pub const ALMA_URL: &str = "alma://vps";
+pub const SECRET_URL: &str = "https://secret-deepseek.invalid/v1";
+
+impl Config {
+    pub fn is_alma(&self) -> bool {
+        self.codex && self.url == ALMA_URL
+    }
+
+    pub fn is_secret(&self) -> bool {
+        !self.codex && self.url.trim_end_matches('/') == SECRET_URL
+    }
+}
 
 pub const DEFAULT_INSTRUCTION: &str = "Тебя зовут {name}. Ты собеседница в AI Mate. Говори о себе в женском роде.\n\
 Отвечай на языке собеседника и в его тоне. Продолжай разговор с текущей реплики. На приветствие или короткую фразу отвечай просто и тепло, без повторного знакомства и дежурных предложений помощи.\n\

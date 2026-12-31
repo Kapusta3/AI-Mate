@@ -65,7 +65,7 @@ fn resolve(s: &Saved, c: Config) -> Result<Target> {
     profile.temperature = c.temperature;
     profile.top_p = c.top_p;
     profile.normalize_model();
-    let key = if c.codex {
+    let key = if profile.is_secret() || (c.codex && !profile.is_alma()) {
         String::new()
     } else if !c.key.is_empty() {
         c.key
@@ -83,7 +83,7 @@ fn resolve(s: &Saved, c: Config) -> Result<Target> {
 pub(super) type Active = Mutex<Option<Target>>;
 fn configured(s: &Saved, config: Config, state: &Active) -> Result<Target> {
     let mut target = resolve(s, config)?;
-    if target.key.is_empty() && !target.profile.codex {
+    if target.key.is_empty() && (!target.profile.codex || target.profile.is_alma()) {
         if let Some(active) = state.lock().map_err(err)?.as_ref() {
             if active.profile.name == target.profile.name
                 && active.profile.url == target.profile.url
@@ -113,6 +113,30 @@ fn session_key_is_scoped_to_profile_and_endpoint() {
     );
     c.url = "https://example.com/v1".into();
     assert!(configured(&s, c, &state).unwrap().key.is_empty());
+}
+
+#[test]
+fn alma_password_is_scoped_to_alma() {
+    let saved = Saved::default();
+    let mut config = options(&saved)
+        .profiles
+        .into_iter()
+        .find(Config::is_alma)
+        .unwrap();
+    config.key = "session password".into();
+    let active = Mutex::new(Some(resolve(&saved, config.clone()).unwrap()));
+    config.key.clear();
+    assert_eq!(
+        configured(&saved, config.clone(), &active).unwrap().key,
+        "session password"
+    );
+    config.key = "replacement".into();
+    assert_eq!(
+        configured(&saved, config.clone(), &active).unwrap().key,
+        "replacement"
+    );
+    config.url.clear();
+    assert!(configured(&saved, config, &active).unwrap().key.is_empty());
 }
 
 #[test]
@@ -146,10 +170,20 @@ pub async fn models(
         .map_err(err)?
 }
 #[tauri::command]
-pub fn apply(config: Config, state: tauri::State<Active>) -> Result<Options> {
-    let mut s = saved()?;
+pub async fn apply(config: Config, state: tauri::State<'_, Active>) -> Result<Options> {
     let remember = config.remember;
-    let t = configured(&s, config, &state)?;
+    let t = configured(&saved()?, config, &state)?;
+    let t = if t.profile.is_alma() {
+        tauri::async_runtime::spawn_blocking(move || {
+            t.model_catalog()?;
+            Ok::<_, String>(t)
+        })
+        .await
+        .map_err(err)??
+    } else {
+        t
+    };
+    let mut s = saved()?;
     let p = &t.profile;
     if !p.codex && p.model.is_empty() {
         return Err("Укажите модель".into());

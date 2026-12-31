@@ -149,6 +149,12 @@ unsafe extern "system" fn callback(
     key: usize,
     data: usize,
 ) -> LRESULT {
+    // WebView2 opens the system menu directly for draggable regions.
+    // Windows sets the high word for its own system menu (Alt+Space).
+    if msg == WM_INITMENUPOPUP && l >> 16 == 0 && w as HMENU == GetSystemMenu(hwnd, 0) {
+        EndMenu();
+        return 0;
+    }
     let ptr = data as *mut Tray;
     if msg == WM_NCDESTROY {
         RemovePropW(hwnd, instance_name().as_ptr());

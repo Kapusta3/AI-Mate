@@ -15,6 +15,25 @@ fn start_core() -> std::process::Child {
 }
 
 #[test]
+fn secret_provider_returns_only_local_replies() {
+    let profile = ai_mate_core::connections::preset(ai_mate_core::connections::SECRET_DEEPSEEK);
+    let request = json!({
+        "method": "converse", "chat": 1, "history": [], "text": "Улыбнись",
+        "target": {"profile": profile, "key": ""},
+        "tools": {"functions": [{"name": "emotion", "parameters": {"type": "object"}}]}
+    });
+    let mut output = Vec::new();
+    ai_mate_core::service::serve(format!("{request}\n").as_bytes(), &mut output).unwrap();
+    let replies: Vec<Value> = output.as_slice().lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["result"], "delta");
+    assert_eq!(replies[1]["result"], "answer");
+    assert_eq!(replies[0]["text"], replies[1]["answer"]);
+    assert!(replies[1]["answer"].as_str().unwrap().contains("Тайвань"));
+}
+
+#[test]
 fn desktop_receives_delta_before_http_response_ends() {
     check_chat_request(
         "[\"Ocelott\"]",
