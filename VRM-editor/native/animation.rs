@@ -658,25 +658,28 @@ mod tests {
         let indices: Vec<_> = ["leftFoot", "rightFoot", "leftToes", "rightToes"]
             .iter().filter_map(|k| rig.human.get(*k).copied()).collect();
         let floor = |w: &[glam::Mat4]| indices.iter().map(|&i| w[i].w_axis.y).reduce(f32::min).unwrap();
-        let source = fs::read_dir(root.join("mods/idle-variations/assets"))?
-            .filter_map(Result::ok)
-            .find(|f| f.file_name().to_string_lossy().ends_with("Take Selfie.fbx"))
-            .context("Не найден Take Selfie.fbx")?;
         // Exercise automatic contact independently of the user's import settings.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Take Selfie.fbx");
-        fs::copy(source.path(), &path)?;
+        fs::copy(root.join("mods/idle-variations/assets/[ready] Take Selfie.fbx"), &path)?;
         let clip = load(&path, rig, &Value::Null)?.automatic.unwrap();
         let mut contacts = 0;
+        let mut distance = 0.;
+        let mut previous = Vec3::ZERO;
         for k in 0..clip.root.len() {
             let time = k as f32 / clip.rate;
             clip.sample(time, &mut pose);
-            let gap = floor(&rig.worlds(&pose)) - floor(&rig.rest) + clip.motion(0., time, true).p.y;
+            let position = clip.motion(0., time, true).p;
+            distance += position.distance(previous);
+            previous = position;
+            let gap = floor(&rig.worlds(&pose)) - floor(&rig.rest) + position.y;
             assert!(gap >= -0.002);
             contacts += usize::from(gap.abs() < 0.002);
         }
         assert!(contacts * 4 > clip.root.len() * 3);
-        assert!(clip.motion(0., clip.duration, true).p.length() > 0.08);
+        // The loop travels about 46 cm and returns to its starting point.
+        assert!((0.40..0.52).contains(&distance), "distance: {distance}");
+        assert!(clip.motion(0., clip.duration, true).p.length() < 0.002);
         Ok(())
     }
 

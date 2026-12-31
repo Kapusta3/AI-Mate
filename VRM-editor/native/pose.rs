@@ -86,7 +86,7 @@ pub struct Polygon {
 }
 
 impl Polygon {
-    pub fn paint(&self, ui: &eframe::egui::Ui, origin: eframe::egui::Pos2, scale: f32) {
+    pub fn paint(&self, ui: &eframe::egui::Ui, origin: eframe::egui::Pos2, scale: f32, root: &std::path::Path) {
         use eframe::egui::{Color32, Shape, Stroke, vec2};
         let [r, g, b, a] = self.rgba;
         let points: Vec<_> = self
@@ -95,20 +95,20 @@ impl Polygon {
             .map(|[x, y]| origin + vec2(*x, *y) * scale)
             .collect();
         if let Some(sprite) = &self.sprite {
-            let (name, bytes): (&str, &[u8]) = match sprite {
-                Sprite::Heart => ("heart", include_bytes!("../mods/head-pat/heart.png")),
-                Sprite::CallMark => ("call_mark", include_bytes!("../mods/double-click-reaction/call_mark.png")),
+            let (name, path) = match sprite {
+                Sprite::Heart => ("heart", "mods/head-pat/heart.png"),
+                Sprite::CallMark => ("call_mark", "mods/double-click-reaction/call_mark.png"),
             };
             let key = eframe::egui::Id::new(("pose_sprite", name));
-            let texture = ui.ctx().data(|d| d.get_temp::<eframe::egui::TextureHandle>(key))
-                .unwrap_or_else(|| {
-                    let pixels = image::load_from_memory(bytes).expect("bundled PNG").to_rgba8();
+            let Some(texture) = ui.ctx().data(|d| d.get_temp::<eframe::egui::TextureHandle>(key))
+                .or_else(|| {
+                    let pixels = image::open(root.join(path)).ok()?.to_rgba8();
                     let image = eframe::egui::ColorImage::from_rgba_unmultiplied(
                         [pixels.width() as usize, pixels.height() as usize], &pixels);
                     let handle = ui.ctx().load_texture(name, image, Default::default());
                     ui.ctx().data_mut(|d| d.insert_temp(key, handle.clone()));
-                    handle
-                });
+                    Some(handle)
+                }) else { return };
             let mut mesh = eframe::egui::Mesh::with_texture(texture.id());
             for (pos, uv) in points.into_iter().zip([[0.,0.],[1.,0.],[1.,1.],[0.,1.]]) {
                 mesh.vertices.push(eframe::egui::epaint::Vertex {

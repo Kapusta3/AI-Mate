@@ -4,7 +4,11 @@ fn saved() -> Result<Saved> {
     if !path.try_exists().map_err(err)? {
         return Ok(Saved::default());
     }
-    serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)
+    let mut saved: Saved = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
+    for profile in &mut saved.profiles {
+        profile.normalize_model();
+    }
+    Ok(saved)
 }
 fn options(s: &Saved) -> Options {
     let mut profiles = s.profiles.clone();
@@ -42,7 +46,7 @@ fn resolve(s: &Saved, c: Config) -> Result<Target> {
         return Err("Введите название".into());
     }
     let url = if c.codex {
-        String::new()
+        provider::codex_endpoint(&c.url)?.to_owned()
     } else {
         provider::endpoint(&c.url)?.to_owned()
     };
@@ -60,6 +64,7 @@ fn resolve(s: &Saved, c: Config) -> Result<Target> {
     profile.fallback = c.fallback.trim().into();
     profile.temperature = c.temperature;
     profile.top_p = c.top_p;
+    profile.normalize_model();
     let key = if c.codex {
         String::new()
     } else if !c.key.is_empty() {

@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "ai-mate-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "encoding_rs",
@@ -2237,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "mate-assistant"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ai-mate-core",
  "chrono",
@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "mate-avatar"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "glam",
  "gltf",
@@ -2270,14 +2270,14 @@ dependencies = [
 
 [[package]]
 name = "mate-contracts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "mate-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ai-mate-core",
  "base64 0.23.1",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "mate-feeds"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "mate-memory"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ai-mate-core",
  "chrono",
@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "mate-memory-api"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ai-mate-core",
  "serde",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "mate-storage"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ai-mate-core",
  "mate-contracts",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "mate-tts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "mate-avatar",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "mate-widgets"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "mate-windows"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

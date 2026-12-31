@@ -1,11 +1,6 @@
 const {
-  fs,
-  g,
-  bin,
   T,
   V,
-  Q,
-  D,
   R,
   B,
   P,
@@ -16,7 +11,6 @@ const {
   basis,
   solve,
   feet,
-  bones,
 } = require("../rig.cjs");
 const raw = require("./fine.json");
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));

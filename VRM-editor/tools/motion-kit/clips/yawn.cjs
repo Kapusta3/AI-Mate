@@ -1,11 +1,8 @@
 const {
   B,
   P,
-  W,
   V,
   R,
-  Q,
-  T,
   D,
   basis,
   solve,
@@ -43,8 +40,7 @@ function pose(time) {
   const f = Math.round(time * 60),
     step = (a, b) => S((f - a) / (b - a)),
     hold = (a, b, c, d) => step(a, b) - step(c, d);
-  const up = hold(62, 123, 244, 326),
-    stretch = hold(32, 115, 300, 390),
+  const stretch = hold(32, 115, 300, 390),
     lift = hold(254, 273, 303, 325),
     extra = hold(169, 201, 207, 249);
   let [pitch, yaw, roll] = curve(f, [
@@ -128,7 +124,6 @@ function pose(time) {
   set(17, R(pitch, yaw, roll));
   for (let s of [-1, 1]) {
     let left = s < 0,
-      i = left ? 59 : 85,
       j = left ? 125 : 129;
     let leg = left ? lift : 0,
       tip = left ? 0 : extra;
@@ -173,7 +168,6 @@ function pose(time) {
     [263, 0.19, 0.32, -0.05, 0, 0],
     [430, 0.19, 0.32, -0.05, 0, 0],
   ]);
-  let centre = P(59).add(P(85)).multiplyScalar(0.5);
   for (let s of [-1, 1])
     B[s < 0 ? 58 : 84].quaternion.copy(
       R(
@@ -186,7 +180,7 @@ function pose(time) {
             (s > 0 ? 13 : 0) * hold(245, 268, 306, 341)),
       ),
     );
-  centre = P(59).add(P(85)).multiplyScalar(0.5);
+  const centre = P(59).add(P(85)).multiplyScalar(0.5);
   for (let s of [-1, 1]) {
     let left = s < 0,
       i = left ? 59 : 85,

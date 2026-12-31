@@ -1,2 +1,2 @@
-0.3.0
-Modular architecture, offline Windows installers and separate Lite, Standard and Full update channels.
+0.3.1
+Added Alma AI.... and Secret**************

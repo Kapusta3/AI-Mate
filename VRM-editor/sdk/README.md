@@ -76,7 +76,7 @@ def remember_animation(obj, elapsed):
 
 | Вызов | Действие |
 | --- | --- |
-| `obj.play("Idle Yawn.anim", once=True, fade=0.2)` | Проиграть анимацию VRM |
+| `obj.play("Idle Look Around.anim", once=True, fade=0.2)` | Проиграть анимацию VRM |
 | `obj.animation()` | Получить название текущего клипа |
 | `obj.expression("happy", 0.8)` | Установить вес выражения лица |
 | `obj.rotate_bone("head", 0, 15, 0)` | Повернуть кость на заданные углы в градусах |
@@ -129,7 +129,7 @@ from ai_mate import Client
 
 client = Client()
 model = next(o for o in client.call("scene.get")["objects"] if o["type"] == "model")
-client.call("animation.play", id=model["id"], clip="Idle Yawn.anim", once=True)
+client.call("animation.play", id=model["id"], clip="Idle Look Around.anim", once=True)
 client.call("effect.register", name="pulse",
             fragment="return vec4(color.rgb * (0.9 + 0.1 * sin(time)), color.a);")
 ```

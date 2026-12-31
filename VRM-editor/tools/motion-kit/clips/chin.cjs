@@ -5,7 +5,6 @@ const {
   V,
   R,
   Q,
-  T,
   D,
   basis,
   solve,
@@ -61,16 +60,11 @@ function pose(time) {
   let f = Math.round(time * 60),
     step = (a, b) => S((f - a) / (b - a)),
     hold = (a, b, c, d) => step(a, b) - step(c, d);
-  let [cx, top, lx, ly, rx, ry, shoe] = track(f),
-    ex = (lx + rx) / 2,
-    ey = (ly + ry) / 2;
-  let home = step(1650, 1694),
-    initial = track(0);
-  [cx, top, lx, ly, rx, ry, shoe] = [cx, top, lx, ly, rx, ry, shoe].map(
+  const home = step(1650, 1694), initial = track(0);
+  const [cx, top, lx, ly, rx, ry, shoe] = track(f).map(
     (x, i) => mix(x, initial[i], home),
   );
-  ex = (lx + rx) / 2;
-  ey = (ly + ry) / 2;
+  const ex = (lx + rx) / 2, ey = (ly + ry) / 2;
   let roll = (Math.atan2(ry - ly, rx - lx) / D) * 0.9,
     yaw = Math.max(-28, Math.min(31, (ex - cx) * 1.24 + roll * 0.53)),
     pitch = (72 - (ey - top)) * 0.85;

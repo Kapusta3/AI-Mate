@@ -71,8 +71,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 instruction.push_str(MEMORY_RULES);
                 last_instruction = instruction;
                 session = crate::codex_session::Session::with_tools(
-                    &target.profile.model,
-                    &target.profile.effort,
+                    &target.profile,
                     &last_instruction,
                     &tools,
                 )
@@ -206,8 +205,7 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         }
                         if session.is_none() {
                             session = Some(crate::codex_session::Session::with_tools(
-                                &target.profile.model,
-                                &target.profile.effort,
+                                &target.profile,
                                 &last_instruction,
                                 &tools,
                             )?);

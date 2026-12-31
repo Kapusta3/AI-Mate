@@ -517,7 +517,7 @@ pub fn Chat() -> impl IntoView {
     <button title="Подключения" on:click=move |_|u.ai_settings()>{move||options.with(|o|format!("Подключения · {}",o.active.name))}</button>
     <button disabled=fetching on:click=move |_|load_models()>"Обновить модели"</button>
     {move||{let c=options.get().active;let mut ids=catalog.get().into_iter().map(|m|m.0).collect::<Vec<_>>();
-    if c.codex{ids.insert(0,String::new())}
+    if c.codex && c.url.is_empty(){ids.insert(0,String::new())}
     ids.into_iter().map(|id|{let label=pretty(&id);view!{<button class:active=id==c.model disabled=busy on:click=move |_|select(true,id.clone())>{label}</button>}}).collect_view()}}
     <hr/>
     {move||steps().into_iter().map(|value|{

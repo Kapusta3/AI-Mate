@@ -1,4 +1,4 @@
-module.exports = function encode({ tracks, T, fs, g, bones, frames, baked, hair = [] }) {
+module.exports = function encode({ tracks, T, g, bones, frames, baked, hair = [] }) {
   const count = frames + 1;
   const names = { hips: "Hips", spine: "Spine", chest: "Spine1", neck: "Neck", head: "Head" };
   for (let { node, bone } of bones) {

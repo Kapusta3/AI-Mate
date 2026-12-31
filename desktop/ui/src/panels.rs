@@ -90,8 +90,10 @@ pub fn Connections() -> impl IntoView {
             cfg.update(|c|{c.model=id;c.effort.clear()});
             connect(false)
         }>
-        <option value="" disabled=move||!cfg.get().codex prop:selected=move||cfg.get().model.is_empty()>
-        {move||if cfg.get().codex{"Автоматически"}else{"Выберите модель"}}</option>
+        {move||cfg.with(|c|(!c.codex || c.url.is_empty()).then(||view!{
+            <option value="" disabled=!c.codex prop:selected=c.model.is_empty()>
+            {if c.codex{"Автоматически"}else{"Выберите модель"}}</option>
+        }))}
         {move||{
             let id=cfg.get().model;
             (!id.is_empty() && !models.with(|v|v.iter().any(|m|m.0==id))).then(||view!{<option value=id.clone() selected>{id.clone()}</option>})
@@ -113,7 +115,7 @@ pub fn Connections() -> impl IntoView {
     on:input=move|e|{if let Some(v)=steps().get(event_target_value(&e).parse::<usize>().unwrap_or_default()){cfg.update(|c|c.effort=v.clone())}} on:change=move |_|connect(false)/>
     </div>
     <small class="effort-note" hidden=move||!cfg.with(|c|c.codex)||steps().iter().any(|s|s=="none")>
-        {move||if cfg.with(|c|c.model.is_empty()){"В режиме автовыбора доступны общие уровни моделей."}else{"Для этой модели Codex не предлагает режим «Без рассуждений»."}}
+        {move||if cfg.with(|c|c.model.is_empty()){"В режиме автовыбора доступны общие уровни моделей."}else{"Для этой модели режим «Без рассуждений» недоступен."}}
     </small></div>
     <details class="advanced"><summary>"Настройки подключения"</summary>
     <label>"Название профиля"<input prop:value=move ||cfg.get().name on:input=move |e|cfg.update(|c|c.name=event_target_value(&e))/></label>
@@ -124,7 +126,8 @@ pub fn Connections() -> impl IntoView {
         <label>"Ключ API"<input type="password" autocomplete="off" placeholder=move ||if cfg.get().remember{"Сохранён · введите для замены"}else{"Если требуется"} prop:value=move ||cfg.get().key on:input=move |e|cfg.update(|c|c.key=event_target_value(&e))/></label>
         <label><input type="checkbox" prop:checked=move ||cfg.get().remember on:change=move |e|cfg.update(|c|c.remember=event_target_checked(&e))/>" Сохранить ключ с помощью Windows DPAPI"</label>
     </div>
-    <small hidden=move ||!cfg.get().codex>"Используется вход в ChatGPT через Codex CLI."</small>
+    <small hidden=move ||!cfg.with(|c|c.codex && c.url.is_empty())>"Используется вход в ChatGPT через Codex CLI."</small>
+    <small hidden=move ||!cfg.with(|c|c.codex && !c.url.is_empty())>"Alma AI · SSH-профиль ai-mate-vps. Настройте ключ и проверьте сервер в OpenSSH."</small>
     <datalist id="catalog">{move ||models.get().into_iter().map(|m|view!{<option value=m.0></option>}).collect_view()}</datalist>
     <div hidden=move||cfg.get().codex>
     <label>"Temperature · "{move||cfg.get().temperature.map(|v|format!("{:.1}",v as f32/10.)).unwrap_or("Авто".into())}
@@ -132,7 +135,7 @@ pub fn Connections() -> impl IntoView {
     <label>"Top P · "{move||cfg.get().top_p.map(|v|format!("{}%",v)).unwrap_or("Авто".into())}
     <input type="range" min="1" max="100" prop:value=move||cfg.get().top_p.unwrap_or(100).to_string() on:input=move|e|cfg.update(|p|p.top_p=event_target_value(&e).parse().ok())/></label>
     <button on:click=move |_|cfg.update(|p|{p.temperature=None;p.top_p=None})>"По умолчанию"</button></div>
-    <details class="advanced" prop:open=move||ui_prefs.get().general.expanded><summary>"Расширенные настройки"</summary><label>"Резервная модель"<input list="catalog" placeholder="Не использовать" prop:value=move||cfg.get().fallback on:input=move|e|cfg.update(|p|p.fallback=event_target_value(&e))/></label></details>
+    <details class="advanced" hidden=move||cfg.with(|c|c.codex && !c.url.is_empty()) prop:open=move||ui_prefs.get().general.expanded><summary>"Расширенные настройки"</summary><label>"Резервная модель"<input list="catalog" placeholder="Не использовать" prop:value=move||cfg.get().fallback on:input=move|e|cfg.update(|p|p.fallback=event_target_value(&e))/></label></details>
     <div class="profiles">
         <button class="primary" on:click=move |_|connect(false)>"Сохранить профиль"</button>
     <button on:click=move |_|{let config=cfg.get_untracked();spawn_local(async move{if mate_dialog(&format!("Удалить профиль «{}» и сохранённый ключ?",config.name),"","delete").await.is_string(){

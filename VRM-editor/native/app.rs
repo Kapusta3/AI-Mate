@@ -862,13 +862,13 @@ impl eframe::App for App {
                     for (index, draw) in draws.iter().enumerate() {
                         for layer in self.runtime.layers(&draw.id) {
                             for shape in &layer.overlay {
-                                shape.paint(ui, rect.min, scale);
+                                shape.paint(ui, rect.min, scale, &self.project.root);
                             }
                             if !layer.cursor.is_empty() && self.hit.load(Ordering::Relaxed) == index + 1
                                 && let Some(pos) = ui.ctx().pointer_hover_pos() {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);
                                 for shape in &layer.cursor {
-                                    shape.paint(ui, pos, scale);
+                                    shape.paint(ui, pos, scale, &self.project.root);
                                 }
                             }
                         }

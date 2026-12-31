@@ -1,2 +1,3 @@
 /voices/*.json -text
 /voices/LICENSE -text
+/server/*.sh text eol=lf

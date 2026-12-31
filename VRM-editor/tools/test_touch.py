@@ -1,6 +1,7 @@
 import math
 import runpy
 import unittest
+from unittest.mock import patch
 
 
 class Touch(unittest.TestCase):
@@ -28,10 +29,40 @@ class Touch(unittest.TestCase):
             self.assertGreater(max(angles),1)
             self.assertLess(min(angles),-1)
             self.assertAlmostEqual(out["expressions"]["joy"],.9)
+            self.assertNotIn("aim", out)
             self.frame["pointer"] = None
             for _ in range(3*fps):
                 out = self.pat(state,self.model,self.frame,1/fps)
             self.assertFalse(out.get("overlay") or out.get("camera"))
+
+    @patch("random.uniform", lambda a, b: (a + b) / 2)
+    def test_motion_contact_and_release(self):
+        state = {}
+        self.model["expressions"] = ["happy", "blink"]
+        self.model["params"]["gesture"] = True
+        self.frame["pointer"] = [200, 350]
+        self.assertEqual(self.pat(state, self.model, self.frame, 1/60), {"overlay": []})
+        for i in range(90):
+            self.frame["pointer"] = [200 + 34 * math.sin(i * 0.18), 130]
+            pose = self.pat(state, self.model, self.frame, 1/60)
+        self.assertGreaterEqual(len(pose["overlay"]), 4)
+        self.assertEqual(len(pose["aim"]), 6)
+        self.assertAlmostEqual(pose["expressions"]["happy"], .9)
+        self.assertAlmostEqual(pose["camera"]["head"][0], .5)
+        for _ in range(240):
+            pose = self.pat(state, self.model, self.frame, 1/60)
+        self.assertTrue(pose.pop("cursor"))
+        self.assertEqual(pose, {"overlay": []})
+
+    def test_still_cursor_and_moving_avatar(self):
+        state = {}
+        self.frame["pointer"] = [200, 130]
+        for i in range(100):
+            x = 200 + 30 * math.sin(i * 0.25)
+            self.model["head"].update(joint=[x, 200], crown=[x, 100])
+            pose = self.pat(state, self.model, self.frame, 1/60)
+            self.assertTrue(pose.pop("cursor"))
+            self.assertEqual(pose, {"overlay": []})
 
     def test_pressed(self):
         state = {}

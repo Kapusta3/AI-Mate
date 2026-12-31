@@ -1,4 +1,4 @@
-use crate::provider::{check_login, codex, StreamPart, TokenUsage};
+use crate::provider::{check_codex, codex, remote_codex, Profile, StreamPart, TokenUsage};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -127,44 +127,47 @@ impl Summaries {
 }
 
 impl Session {
-    pub fn start(model: &str, effort: &str, instruction: &str) -> Result<Self, String> {
-        Self::with_tools(model, effort, instruction, &Default::default())
-    }
     pub fn with_tools(
-        model: &str,
-        effort: &str,
+        profile: &Profile,
         instruction: &str,
         tools: &crate::tools::ToolSet,
     ) -> Result<Self, String> {
-        check_login()?;
+        check_codex(&profile.url)?;
         let dir = std::env::temp_dir().join(format!("ai-mate-chat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|_| "Не удалось создать временную папку")?;
-        let mut child = codex()
-            .current_dir(&dir)
-            .env_remove("OPENAI_API_KEY")
-            .env_remove("CODEX_API_KEY")
-            .env_remove("OPENAI_BASE_URL")
-            .args([
-                "app-server",
-                "--listen",
-                "stdio://",
-                "--disable",
-                "shell_tool",
-                "--disable",
-                "apps",
-                "--disable",
-                "plugins",
-                "-c",
-                "forced_login_method=\"chatgpt\"",
-                "-c",
-                if tools.native_web {
-                    "web_search=\"live\""
-                } else {
-                    "web_search=\"disabled\""
-                },
-                "-c",
-                "mcp_servers={}",
-            ])
+        let mut cmd = if profile.url.is_empty() {
+            let mut local = codex();
+            local
+                .current_dir(&dir)
+                .env_remove("OPENAI_API_KEY")
+                .env_remove("CODEX_API_KEY")
+                .env_remove("OPENAI_BASE_URL")
+                .args([
+                    "app-server",
+                    "--listen",
+                    "stdio://",
+                    "--disable",
+                    "shell_tool",
+                    "--disable",
+                    "apps",
+                    "--disable",
+                    "plugins",
+                    "-c",
+                    "forced_login_method=\"chatgpt\"",
+                    "-c",
+                    if tools.native_web {
+                        "web_search=\"live\""
+                    } else {
+                        "web_search=\"disabled\""
+                    },
+                    "-c",
+                    "mcp_servers={}",
+                ]);
+            local
+        } else {
+            remote_codex(if tools.native_web { "web" } else { "chat" })
+        };
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -182,7 +185,7 @@ impl Session {
             }
         });
         let mut session = Self {
-            effort: effort.into(),
+            effort: profile.effort.clone(),
             child,
             rx,
             dir,
@@ -194,7 +197,7 @@ impl Session {
             json!({"clientInfo":{"name":"ai_mate","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!tools.functions.is_empty()}}),
         )?;
         session.write(json!({"method":"initialized"}))?;
-        let mut params = options(model, instruction);
+        let mut params = options(profile.codex_model(), instruction);
         if tools.native_web {
             params["config"]["web_search"] = json!("live");
         }
@@ -204,6 +207,9 @@ impl Session {
             })).collect());
         }
         let result = session.rpc("thread/start", params)?;
+        if profile.is_alma() && result["model"] != crate::connections::ALMA_MODEL {
+            return Err("Сервер не подтвердил модель Alma AI.".into());
+        }
         session.thread = result["thread"]["id"]
             .as_str()
             .ok_or("Нет идентификатора сессии Codex")?

@@ -1,4 +1,4 @@
-const { fs, g, bin } = require("./base.cjs"),
+const { g } = require("./base.cjs"),
   T = require("three"),
   V = (...a) => new T.Vector3(...a),
   Q = () => new T.Quaternion(),
@@ -49,33 +49,35 @@ function solve(i, end, pole, s, hand) {
   set(i + 1, rot.slerp(twist, 0.55));
   set(i + 2, hand);
 }
-let feet = [P(127), P(131)],
-  tracks = {},
-  bones = g.extensions.VRM.humanoid.humanBones;
-
+const feet = [P(127), P(131)];
+const bones = g.extensions.VRM.humanoid.humanBones;
 const index = Object.fromEntries(bones.map(({ bone, node }) => [bone, node]));
-const api = { fs, g, bin, T, V, Q, D, R, B, P, W, set, S, mix, basis, solve, feet, bones, index };
-function sample({ frames, pose, baked = false, hair = [] }) {
+
+function forEachFrame(frames, visit) {
   if (!Number.isInteger(frames) || frames < 1 || frames > 18000) throw Error("Expected 1..18000 frames");
-  let tracks = {};
   for (let f = 0; f <= frames; f++) {
     for (let i = 0; i < B.length; i++) {
       B[i].quaternion.identity();
       B[i].position.fromArray(g.nodes[i].translation || [0, 0, 0]);
     }
-    pose(f / 60);
-    for (let { node: i } of [
-      ...bones,
-      ...hair.map(node => ({ node })),
-      ...Array.from({ length: baked ? 44 : 0 }, (_, j) => ({ node: 135 + j })),
-    ]) {
+    visit(f / 60);
+  }
+}
+
+function sample({ frames, pose, baked = false, hair = [] }) {
+  const tracks = {};
+  const nodes = bones.map(b => b.node).concat(hair);
+  if (baked) for (let i = 135; i < 179; i++) nodes.push(i);
+  forEachFrame(frames, time => {
+    pose(time);
+    for (const i of nodes) {
       let a = (tracks[i] ??= []),
         q = B[i].quaternion.toArray();
       if (a.length && q.reduce((r, x, j) => r + x * a[a.length - 4 + j], 0) < 0) q = q.map((x) => -x);
       a.push(...q);
     }
     (tracks.pos ??= []).push(...B[1].position.toArray());
-  }
-  return { tracks, bones, fs, g, T, frames, baked, hair };
+  });
+  return { tracks, bones, g, T, frames, baked, hair };
 }
-module.exports = { ...api, sample };
+module.exports = { T, V, Q, D, R, B, P, W, set, S, mix, basis, solve, feet, index, forEachFrame, sample };
